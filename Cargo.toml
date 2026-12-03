@@ -1,0 +1,9 @@
+[package]
+name = "quantulatex-qsim"
+version = "0.1.0"
+edition = "2021"
+description = "CPU quantum simulation backends for Quantulatex"
+
+[dependencies]
+quantulatex-qci = { git = "https://github.com/quantulatex/qci", rev = "7b0a01df555b482883e7c4113baca74a2b8fdd4e" }
+thiserror = "2"
