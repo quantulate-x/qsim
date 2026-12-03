@@ -473,7 +473,15 @@ impl StabilizerSimulator {
             .try_reserve_exact(circuit.num_clbits as usize)
             .map_err(|_| SimulationError::AllocationFailed(circuit.num_clbits as usize))?;
         classical_bits.resize(circuit.num_clbits as usize, false);
+        let measurement_count = circuit
+            .operations
+            .iter()
+            .filter(|operation| matches!(operation, Operation::Measure { .. }))
+            .count();
         let mut measurements = Vec::new();
+        measurements
+            .try_reserve_exact(measurement_count)
+            .map_err(|_| SimulationError::AllocationFailed(measurement_count))?;
 
         for (operation_index, operation) in circuit.operations.iter().enumerate() {
             match operation {
