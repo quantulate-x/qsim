@@ -586,6 +586,10 @@ impl StabilizerSimulator {
     }
 
     fn apply_x(&mut self, qubit: usize) {
+        // Reset applies X directly after measurement, outside apply_gate.
+        // Invalidate here as well so cached deterministic-measurement bases
+        // can never survive that state change.
+        self.measurement_workspace.invalidate_basis();
         for row in &mut self.generators {
             if row.z.get(qubit) {
                 row.phase = (row.phase + 2) & 3;
