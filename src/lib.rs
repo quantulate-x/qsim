@@ -594,17 +594,17 @@ impl StabilizerSimulator {
 
         for generator in &self.generators {
             let mut reduced = generator.clone();
-            for pivot in 0..width {
+            for (pivot, basis_slot) in basis.iter_mut().enumerate() {
                 let bit_is_set = if pivot < self.num_qubits {
                     reduced.x.get(pivot)
                 } else {
                     reduced.z.get(pivot - self.num_qubits)
                 };
                 if bit_is_set {
-                    if let Some(basis_row) = &basis[pivot] {
+                    if let Some(basis_row) = basis_slot {
                         reduced.multiply_assign(basis_row);
                     } else {
-                        basis[pivot] = Some(reduced);
+                        *basis_slot = Some(reduced);
                         break;
                     }
                 }
@@ -613,14 +613,14 @@ impl StabilizerSimulator {
 
         let mut target = PauliRow::identity(self.num_qubits)?;
         target.z.set(qubit, true);
-        for pivot in 0..width {
+        for (pivot, basis_slot) in basis.iter().enumerate() {
             let bit_is_set = if pivot < self.num_qubits {
                 target.x.get(pivot)
             } else {
                 target.z.get(pivot - self.num_qubits)
             };
             if bit_is_set {
-                let Some(basis_row) = &basis[pivot] else {
+                let Some(basis_row) = basis_slot else {
                     return Err(SimulationError::InvalidTableau);
                 };
                 target.multiply_assign(basis_row);
