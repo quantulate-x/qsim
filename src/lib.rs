@@ -679,11 +679,13 @@ impl StabilizerSimulator {
                             basis_slot.as_ref().ok_or(SimulationError::InvalidTableau)?,
                         );
                     } else {
-                        let basis_row = basis_slot.get_or_insert_with(|| {
-                            PauliRow::identity(num_qubits)
-                                .expect("workspace row allocation was preflighted")
-                        });
-                        basis_row.copy_from(reduced);
+                        if basis_slot.is_none() {
+                            *basis_slot = Some(PauliRow::identity(num_qubits)?);
+                        }
+                        basis_slot
+                            .as_mut()
+                            .ok_or(SimulationError::InvalidTableau)?
+                            .copy_from(reduced);
                         occupied[pivot] = true;
                         break;
                     }
