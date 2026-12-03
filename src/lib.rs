@@ -563,6 +563,31 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_measurement_can_require_a_product_of_generators() {
+        let mut input = circuit(2);
+        input.num_clbits = 2;
+        push_gate(&mut input, Gate::H, vec![0]);
+        push_controlled(&mut input, Gate::X, 1, 0, true);
+        // Measuring qubit 1 first leaves generators Z_1 and ±Z_0 Z_1.
+        // The fixed value of Z_0 is only visible from their product.
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 1,
+            op_id: None,
+        });
+
+        for seed in 0..64 {
+            let result = StabilizerSimulator::run(&input, seed).unwrap();
+            assert_eq!(result.classical_bits[0], result.classical_bits[1]);
+        }
+    }
+
+    #[test]
     fn reset_returns_qubit_to_zero() {
         let mut input = circuit(1);
         input.num_clbits = 1;
