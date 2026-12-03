@@ -688,7 +688,11 @@ mod tests {
                 bits.set(index, index % 3 == 0);
             }
             for index in 0..width {
-                assert_eq!(bits.get(index), index % 3 == 0, "width={width}, index={index}");
+                assert_eq!(
+                    bits.get(index),
+                    index % 3 == 0,
+                    "width={width}, index={index}"
+                );
             }
             if width > 1 {
                 bits.swap(0, width - 1);
@@ -718,7 +722,8 @@ mod tests {
         assert!(result
             .stabilizer_generators
             .iter()
-            .any(|row| row.len() == 66 && matches!(row.as_bytes()[0], b'+' | b'-')
+            .any(|row| row.len() == 66
+                && matches!(row.as_bytes()[0], b'+' | b'-')
                 && row.as_bytes()[1] == b'Z'
                 && row.as_bytes()[2..].iter().all(|byte| *byte == b'I')));
     }
