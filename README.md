@@ -1,0 +1,32 @@
+# Quantulatex QSim
+
+CPU quantum simulation backends for Quantulatex.
+
+## Initial stabilizer backend
+
+The first backend is a pure-Rust stabilizer-state simulator using signed Pauli generators. It stores an \(n\)-generator tableau with \(O(n^2)\) bits rather than allocating a \(2^n\) state vector.
+
+Initial support:
+
+- Clifford gates: I, X, Y, Z, H, S, Sdg, CZ, and SWAP.
+- One-control I, X, Y, and Z operations, including negative controls.
+- Computational-basis (Z) measurement with state collapse.
+- Reset through measurement and conditional X.
+- Barriers as state-preserving operations.
+- QCI backend capability preflight before execution.
+
+T, Tdg, arbitrary rotations, multi-controlled operations, controlled non-Pauli gates, and dynamic classical conditions are not supported by this backend. Unsupported operations are rejected before simulation starts.
+
+## Reproducibility
+
+Measurement randomness is initialized from a caller-provided 64-bit seed using a local SplitMix64 stream. Replays are deterministic for the same crate version and seed. Cross-version and cross-backend bit-for-bit compatibility is not promised.
+
+## Development
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+```
+
+QSim consumes the versioned circuit model from [QCI](https://github.com/quantulatex/qci).
