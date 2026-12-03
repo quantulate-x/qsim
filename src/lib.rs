@@ -681,6 +681,49 @@ mod tests {
     }
 
     #[test]
+    fn packed_bits_cover_word_boundaries() {
+        for width in [0usize, 1, 63, 64, 65, 127, 128, 129] {
+            let mut bits = PackedBits::zeroed(width).unwrap();
+            for index in 0..width {
+                bits.set(index, index % 3 == 0);
+            }
+            for index in 0..width {
+                assert_eq!(bits.get(index), index % 3 == 0, "width={width}, index={index}");
+            }
+            if width > 1 {
+                bits.swap(0, width - 1);
+                assert_eq!(bits.get(0), (width - 1) % 3 == 0);
+                assert!(bits.get(width - 1));
+            }
+            let clone = bits.clone();
+            bits.xor_assign(&clone);
+            assert_eq!(bits.first_set(), None);
+            assert!(!bits.intersection_parity(&clone));
+        }
+    }
+
+    #[test]
+    fn packed_tableau_operates_across_u64_boundary() {
+        let mut input = circuit(65);
+        input.num_clbits = 1;
+        push_gate(&mut input, Gate::H, vec![64]);
+        input.operations.push(Operation::Measure {
+            qubit: 64,
+            target: 0,
+            op_id: None,
+        });
+
+        let result = StabilizerSimulator::run(&input, 0xA55A).unwrap();
+        assert_eq!(result.classical_bits.len(), 1);
+        assert!(result
+            .stabilizer_generators
+            .iter()
+            .any(|row| row.len() == 66 && matches!(row.as_bytes()[0], b'+' | b'-')
+                && row.as_bytes()[1] == b'Z'
+                && row.as_bytes()[2..].iter().all(|byte| *byte == b'I')));
+    }
+
+    #[test]
     fn run_shots_is_reproducible_and_returns_independent_results() {
         let mut input = circuit(1);
         input.num_clbits = 1;
