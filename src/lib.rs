@@ -674,7 +674,6 @@ mod tests {
         ));
     }
 
-
     struct TestRng(u64);
 
     impl TestRng {
