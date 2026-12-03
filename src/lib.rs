@@ -768,8 +768,7 @@ mod tests {
             for right in (left + 1)..simulator.generators.len() {
                 let a = &simulator.generators[left];
                 let b = &simulator.generators[right];
-                let anticommutes = (0..simulator.num_qubits)
-                    .fold(false, |parity, qubit| {
+                let anticommutes = (0..simulator.num_qubits).fold(false, |parity, qubit| {
                         parity ^ (a.x[qubit] && b.z[qubit])
                             ^ (a.z[qubit] && b.x[qubit])
                     });
