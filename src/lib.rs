@@ -55,8 +55,16 @@ impl PauliRow {
         }
     }
 
-    fn first_x(&self) -> Option<usize> {
-        self.x.iter().position(|value| *value)
+    fn first_non_identity(&self) -> Option<usize> {
+        self.x
+            .iter()
+            .position(|value| *value)
+            .or_else(|| {
+                self.z
+                    .iter()
+                    .position(|value| *value)
+                    .map(|index| self.x.len() + index)
+            })
     }
 }
 
@@ -381,41 +389,63 @@ impl StabilizerSimulator {
             return Ok(outcome);
         }
 
-        // All generators commute with Z_q. Reduce their X components while
-        // retaining the corresponding Pauli product to recover the fixed sign.
+        // All generators commute with Z_q. Build a row-echelon basis over
+        // the full 2n-bit Pauli vector space, then express exactly +Z_q or
+        // -Z_q in the stabilizer group. Looking only for a zero-X row that
+        // happens to contain Z_q is insufficient when the kernel has rank > 1.
+        let width = self
+            .num_qubits
+            .checked_mul(2)
+            .ok_or(SimulationError::AllocationFailed(self.num_qubits))?;
         let mut basis: Vec<Option<PauliRow>> = Vec::new();
         basis
-            .try_reserve_exact(self.num_qubits)
+            .try_reserve_exact(width)
             .map_err(|_| SimulationError::AllocationFailed(self.num_qubits))?;
-        basis.resize_with(self.num_qubits, || None);
+        basis.resize_with(width, || None);
 
         for generator in &self.generators {
             let mut reduced = generator.clone();
-            for pivot in 0..self.num_qubits {
-                if reduced.x[pivot] {
+            for pivot in 0..width {
+                let bit_is_set = if pivot < self.num_qubits {
+                    reduced.x[pivot]
+                } else {
+                    reduced.z[pivot - self.num_qubits]
+                };
+                if bit_is_set {
                     if let Some(basis_row) = &basis[pivot] {
                         reduced.multiply_assign(basis_row);
+                    } else {
+                        basis[pivot] = Some(reduced);
+                        break;
                     }
                 }
             }
-            if let Some(pivot) = reduced.first_x() {
-                basis[pivot] = Some(reduced);
-            } else if reduced.z[qubit]
-                && reduced
-                    .z
-                    .iter()
-                    .enumerate()
-                    .all(|(index, value)| *value == (index == qubit))
-            {
-                return match reduced.phase {
-                    0 => Ok(false),
-                    2 => Ok(true),
-                    _ => Err(SimulationError::InvalidTableau),
+        }
+
+        let mut target = PauliRow::identity(self.num_qubits)?;
+        target.z[qubit] = true;
+        for pivot in 0..width {
+            let bit_is_set = if pivot < self.num_qubits {
+                target.x[pivot]
+            } else {
+                target.z[pivot - self.num_qubits]
+            };
+            if bit_is_set {
+                let Some(basis_row) = &basis[pivot] else {
+                    return Err(SimulationError::InvalidTableau);
                 };
+                target.multiply_assign(basis_row);
             }
         }
-        Err(SimulationError::InvalidTableau)
-    }
+        if target.first_non_identity().is_some() {
+            return Err(SimulationError::InvalidTableau);
+        }
+        match target.phase {
+            0 => Ok(false),
+            2 => Ok(true),
+            _ => Err(SimulationError::InvalidTableau),
+        }
+
 
     fn generator_strings(&self) -> Vec<String> {
         self.generators
