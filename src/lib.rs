@@ -164,6 +164,33 @@ impl StabilizerSimulator {
     /// the final stabilizer generators. The same seed and crate version replay
     /// the same random measurement stream.
     pub fn run(circuit: &Circuit, seed: u64) -> Result<SimulationResult, SimulationError> {
+        Self::validate_circuit(circuit)?;
+        Self::run_validated(circuit, seed)
+    }
+
+    /// Executes independent shots from the all-zero initial state.
+    ///
+    /// Circuit validation and backend preflight are performed once. Each shot
+    /// receives a deterministic child seed derived from the caller's seed.
+    /// Results preserve shot order. A zero-shot request returns an empty vector.
+    pub fn run_shots(
+        circuit: &Circuit,
+        shots: usize,
+        seed: u64,
+    ) -> Result<Vec<SimulationResult>, SimulationError> {
+        Self::validate_circuit(circuit)?;
+        let mut results = Vec::new();
+        results
+            .try_reserve_exact(shots)
+            .map_err(|_| SimulationError::AllocationFailed(shots))?;
+        let mut seeds = SplitMix64::new(seed);
+        for _ in 0..shots {
+            results.push(Self::run_validated(circuit, seeds.next_u64())?);
+        }
+        Ok(results)
+    }
+
+    fn validate_circuit(circuit: &Circuit) -> Result<(), SimulationError> {
         circuit.validate_for_backend(&Self::capabilities())?;
         // Reject unsupported control forms before allocating state or applying
         // any operation, so preflight failure cannot leave a partial run.
@@ -184,6 +211,10 @@ impl StabilizerSimulator {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn run_validated(circuit: &Circuit, seed: u64) -> Result<SimulationResult, SimulationError> {
         let mut simulator = Self::new(circuit.num_qubits, seed)?;
         let mut classical_bits = Vec::new();
         classical_bits
@@ -478,6 +509,42 @@ mod tests {
             value,
         });
         circuit.operations.push(Operation::Gate(operation));
+    }
+
+    #[test]
+    fn run_shots_is_reproducible_and_returns_independent_results() {
+        let mut input = circuit(1);
+        input.num_clbits = 1;
+        push_gate(&mut input, Gate::H, vec![0]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+
+        let first = StabilizerSimulator::run_shots(&input, 256, 0x5153_484F_5453).unwrap();
+        let replay = StabilizerSimulator::run_shots(&input, 256, 0x5153_484F_5453).unwrap();
+        assert_eq!(first, replay);
+        assert_eq!(first.len(), 256);
+
+        let ones = first
+            .iter()
+            .filter(|shot| shot.classical_bits[0])
+            .count();
+        assert!((96..=160).contains(&ones), "observed {ones} ones");
+        assert!(StabilizerSimulator::run_shots(&input, 0, 7).unwrap().is_empty());
+    }
+
+    #[test]
+    fn run_shots_preflights_unsupported_operations_even_for_zero_shots() {
+        let mut input = circuit(1);
+        push_gate(&mut input, Gate::T, vec![0]);
+        assert!(matches!(
+            StabilizerSimulator::run_shots(&input, 0, 7),
+            Err(SimulationError::InvalidCircuit(
+                ValidationError::BackendUnsupportedGate { operation: 0, gate: Gate::T }
+            ))
+        ));
     }
 
     #[test]
