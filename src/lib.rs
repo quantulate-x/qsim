@@ -527,12 +527,11 @@ mod tests {
         assert_eq!(first, replay);
         assert_eq!(first.len(), 256);
 
-        let ones = first
-            .iter()
-            .filter(|shot| shot.classical_bits[0])
-            .count();
+        let ones = first.iter().filter(|shot| shot.classical_bits[0]).count();
         assert!((96..=160).contains(&ones), "observed {ones} ones");
-        assert!(StabilizerSimulator::run_shots(&input, 0, 7).unwrap().is_empty());
+        assert!(StabilizerSimulator::run_shots(&input, 0, 7)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -542,7 +541,10 @@ mod tests {
         assert!(matches!(
             StabilizerSimulator::run_shots(&input, 0, 7),
             Err(SimulationError::InvalidCircuit(
-                ValidationError::BackendUnsupportedGate { operation: 0, gate: Gate::T }
+                ValidationError::BackendUnsupportedGate {
+                    operation: 0,
+                    gate: Gate::T
+                }
             ))
         ));
     }
