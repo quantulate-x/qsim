@@ -290,7 +290,7 @@ impl StabilizerSimulator {
     fn run_classical_register_into(
         circuit: &Circuit,
         simulator: &mut StabilizerSimulator,
-        classical_bits: &mut Vec<bool>,
+        classical_bits: &mut [bool],
     ) -> Result<(), SimulationError> {
         classical_bits.fill(false);
         for (operation_index, operation) in circuit.operations.iter().enumerate() {
