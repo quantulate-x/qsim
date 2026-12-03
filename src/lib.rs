@@ -637,8 +637,7 @@ impl StabilizerSimulator {
                 .copy_from(&self.generators[pivot]);
             for index in 0..self.generators.len() {
                 if index != pivot && self.generators[index].x.get(qubit) {
-                    self.generators[index]
-                        .multiply_assign(&self.measurement_workspace.pivot);
+                    self.generators[index].multiply_assign(&self.measurement_workspace.pivot);
                 }
             }
             self.measurement_workspace.target.clear();
@@ -705,9 +704,7 @@ impl StabilizerSimulator {
                 if !occupied[pivot] {
                     return Err(SimulationError::InvalidTableau);
                 }
-                target.multiply_assign(
-                    basis_slot.as_ref().ok_or(SimulationError::InvalidTableau)?,
-                );
+                target.multiply_assign(basis_slot.as_ref().ok_or(SimulationError::InvalidTableau)?);
             }
         }
         if target.first_non_identity().is_some() {
