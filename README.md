@@ -39,8 +39,12 @@ QSim consumes the versioned circuit model from [QCI](https://github.com/quantula
 
 Use `StabilizerSimulator::run_shots(&circuit, shots, seed)` to execute independent
 shots from the all-zero initial state. QCI validation and backend capability
-preflight run once per batch; each shot starts with a fresh stabilizer tableau.
-The returned `Vec<SimulationResult>` is ordered by shot. A zero-shot batch
+preflight run once per batch; one stabilizer tableau and measurement workspace
+are allocated for the batch and reinitialized in place for each independent shot.
+Each shot retains its own classical register, measurement list, and generator
+diagnostics in the returned ordered `Vec<SimulationResult>`. The measurement
+list reserves capacity from the circuit's measurement-operation count before
+execution, avoiding incremental growth while recording a shot. A zero-shot batch
 returns an empty vector after validating the circuit.
 
 A deterministic SplitMix64 stream derives one seed per shot from the supplied
