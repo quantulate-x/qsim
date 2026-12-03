@@ -675,6 +675,7 @@ impl StabilizerSimulator {
             occupied,
             reduced,
             target,
+            basis_valid,
             ..
         } = workspace;
 
@@ -700,7 +701,7 @@ impl StabilizerSimulator {
                 }
             }
         }
-        workspace.basis_valid = true;
+        *basis_valid = true;
 
         target.clear();
         target.z.set(qubit, true);
@@ -1057,6 +1058,32 @@ mod tests {
                     .unwrap_or(0),
             256
         );
+    }
+
+    #[test]
+    fn deterministic_measurement_basis_is_cached_until_tableau_changes() {
+        let mut simulator = StabilizerSimulator::new(3, 17).unwrap();
+
+        assert!(!simulator.measurement_workspace.basis_valid);
+        assert!(!simulator.measure_z(0).unwrap());
+        assert!(simulator.measurement_workspace.basis_valid);
+
+        // A deterministic measurement does not change the stabilizer state,
+        // so the same elimination basis serves another qubit measurement.
+        assert!(!simulator.measure_z(1).unwrap());
+        assert!(simulator.measurement_workspace.basis_valid);
+
+        // A gate changes the tableau and invalidates the cached basis.
+        simulator.apply_x(2);
+        assert!(!simulator.measurement_workspace.basis_valid);
+        assert!(simulator.measure_z(2).unwrap());
+        assert!(simulator.measurement_workspace.basis_valid);
+
+        // A random measurement changes the tableau and invalidates it again.
+        simulator.apply_h(0);
+        assert!(!simulator.measurement_workspace.basis_valid);
+        let _ = simulator.measure_z(0).unwrap();
+        assert!(!simulator.measurement_workspace.basis_valid);
     }
 
     #[test]
