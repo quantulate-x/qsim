@@ -357,9 +357,17 @@ impl StabilizerSimulator {
         results
             .try_reserve_exact(shots)
             .map_err(|_| SimulationError::AllocationFailed(shots))?;
+        if shots == 0 {
+            return Ok(results);
+        }
+
+        // The detailed API must retain each shot's output, but its internal
+        // tableau and measurement workspace do not need to be reallocated.
+        let mut simulator = Self::new(circuit.num_qubits, seed)?;
         let mut seeds = SplitMix64::new(seed);
         for _ in 0..shots {
-            results.push(Self::run_validated(circuit, seeds.next_u64())?);
+            simulator.reset_for_shot(seeds.next_u64());
+            results.push(Self::run_validated_with_simulator(circuit, &mut simulator)?);
         }
         Ok(results)
     }
@@ -453,6 +461,13 @@ impl StabilizerSimulator {
 
     fn run_validated(circuit: &Circuit, seed: u64) -> Result<SimulationResult, SimulationError> {
         let mut simulator = Self::new(circuit.num_qubits, seed)?;
+        Self::run_validated_with_simulator(circuit, &mut simulator)
+    }
+
+    fn run_validated_with_simulator(
+        circuit: &Circuit,
+        simulator: &mut StabilizerSimulator,
+    ) -> Result<SimulationResult, SimulationError> {
         let mut classical_bits = Vec::new();
         classical_bits
             .try_reserve_exact(circuit.num_clbits as usize)
