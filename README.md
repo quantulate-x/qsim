@@ -56,4 +56,4 @@ For workloads that only need measurement statistics, use
 (`Vec<bool>`, with index zero as the lowest-index classical bit). The
 `probability(&[...])` method returns the empirical probability for an observed
 bit string. Unlike `run_shots`, this API does not retain one full
-`SimulationResult` per shot. It executes shots sequentially and retains only the final classical-register bit vector per shot before aggregation; it does not construct the per-shot `SimulationResult`, measurement diagnostics, or generator strings. Parallel execution and reuse of per-shot scratch allocations remain future optimizations.
+`SimulationResult` per shot. It executes shots sequentially while reusing one stabilizer tableau and one classical-register scratch buffer across shots. It does not construct per-shot `SimulationResult`, measurement diagnostics, or generator strings; a bit-vector key is cloned only when a new distinct outcome is first observed. Parallel execution remains a future optimization.
