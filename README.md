@@ -47,3 +47,15 @@ A deterministic SplitMix64 stream derives one seed per shot from the supplied
 batch seed. Repeating the same request with the same crate version and seed
 replays the same ordered results. This API is synchronous and currently returns
 per-shot details rather than aggregated counts.
+
+### Aggregated shot counts
+
+For workloads that only need measurement statistics, use
+`StabilizerSimulator::run_shots_counts(&circuit, shots, seed)`. It returns
+`ShotCounts`, whose `counts` map is keyed by the complete classical register
+(`Vec<bool>`, with index zero as the lowest-index classical bit). The
+`probability(&[...])` method returns the empirical probability for an observed
+bit string. Unlike `run_shots`, this API does not retain one full
+`SimulationResult` per shot. It still executes shots sequentially and
+temporarily constructs each shot result; parallel execution and a lower-level
+allocation-free measurement accumulator remain future optimizations.
