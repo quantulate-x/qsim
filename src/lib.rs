@@ -1034,7 +1034,7 @@ mod tests {
         }
 
         let counts =
-            StabilizerSimulator::run_shots_counts(&input, 256, 0x4D45_4153_5552_45).unwrap();
+            StabilizerSimulator::run_shots_counts(&input, 256, 0x004D_4541_5355_5245).unwrap();
         assert_eq!(counts.shots, 256);
         assert_eq!(counts.counts.len(), 2);
         assert_eq!(
