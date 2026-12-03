@@ -30,7 +30,8 @@ impl PackedBits {
     fn zeroed(len: usize) -> Result<Self, SimulationError> {
         let word_count = len.div_ceil(64);
         let mut words = Vec::new();
-        words.try_reserve_exact(word_count)
+        words
+            .try_reserve_exact(word_count)
             .map_err(|_| SimulationError::AllocationFailed(word_count))?;
         words.resize(word_count, 0);
         Ok(Self { words, len })
@@ -47,7 +48,11 @@ impl PackedBits {
         debug_assert!(index < self.len);
         let mask = 1u64 << (index % 64);
         let word = &mut self.words[index / 64];
-        if value { *word |= mask; } else { *word &= !mask; }
+        if value {
+            *word |= mask;
+        } else {
+            *word &= !mask;
+        }
     }
 
     #[inline]
@@ -71,15 +76,24 @@ impl PackedBits {
     }
 
     fn first_set(&self) -> Option<usize> {
-        self.words.iter().enumerate().find_map(|(word_index, word)| {
-            (*word != 0).then(|| word_index * 64 + word.trailing_zeros() as usize)
-        })
+        self.words
+            .iter()
+            .enumerate()
+            .find_map(|(word_index, word)| {
+                (*word != 0).then(|| word_index * 64 + word.trailing_zeros() as usize)
+            })
     }
 
     fn intersection_parity(&self, other: &Self) -> bool {
         debug_assert_eq!(self.len, other.len);
-        self.words.iter().zip(&other.words)
-            .fold(0u32, |parity, (left, right)| parity ^ (left & right).count_ones()) & 1 != 0
+        self.words
+            .iter()
+            .zip(&other.words)
+            .fold(0u32, |parity, (left, right)| {
+                parity ^ (left & right).count_ones()
+            })
+            & 1
+            != 0
     }
 }
 
@@ -93,7 +107,11 @@ struct PauliRow {
 
 impl PauliRow {
     fn identity(num_qubits: usize) -> Result<Self, SimulationError> {
-        Ok(Self { x: PackedBits::zeroed(num_qubits)?, z: PackedBits::zeroed(num_qubits)?, phase: 0 })
+        Ok(Self {
+            x: PackedBits::zeroed(num_qubits)?,
+            z: PackedBits::zeroed(num_qubits)?,
+            phase: 0,
+        })
     }
 
     fn multiply_assign(&mut self, other: &Self) {
@@ -104,7 +122,9 @@ impl PauliRow {
     }
 
     fn first_non_identity(&self) -> Option<usize> {
-        self.x.first_set().or_else(|| self.z.first_set().map(|index| self.x.len + index))
+        self.x
+            .first_set()
+            .or_else(|| self.z.first_set().map(|index| self.x.len + index))
     }
 }
 
@@ -456,7 +476,12 @@ impl StabilizerSimulator {
             if row.x.get(qubit) && row.z.get(qubit) {
                 row.phase = (row.phase + 2) & 3;
             }
-            { let x = row.x.get(qubit); let z = row.z.get(qubit); row.x.set(qubit, z); row.z.set(qubit, x); }
+            {
+                let x = row.x.get(qubit);
+                let z = row.z.get(qubit);
+                row.x.set(qubit, z);
+                row.z.set(qubit, x);
+            }
         }
     }
 
@@ -506,8 +531,12 @@ impl StabilizerSimulator {
         for row in &mut self.generators {
             let control_x = row.x.get(control);
             let target_z = row.z.get(target);
-            if control_x { row.x.toggle(target); }
-            if target_z { row.z.toggle(control); }
+            if control_x {
+                row.x.toggle(target);
+            }
+            if target_z {
+                row.z.toggle(control);
+            }
         }
     }
 
@@ -608,7 +637,9 @@ impl StabilizerSimulator {
             .iter()
             .map(|row| {
                 let mut output = String::with_capacity(self.num_qubits + 1);
-                let y_count = (0..row.x.len).filter(|&q| row.x.get(q) && row.z.get(q)).count();
+                let y_count = (0..row.x.len)
+                    .filter(|&q| row.x.get(q) && row.z.get(q))
+                    .count();
                 let sign = (row.phase + 4 - (y_count as u8 & 3)) & 3;
                 output.push(if sign == 2 { '-' } else { '+' });
                 for qubit in (0..self.num_qubits).rev() {
@@ -1032,7 +1063,9 @@ mod tests {
         let width = simulator.num_qubits * 2;
 
         for row in &simulator.generators {
-            let y_count = (0..row.x.len).filter(|&q| row.x.get(q) && row.z.get(q)).count();
+            let y_count = (0..row.x.len)
+                .filter(|&q| row.x.get(q) && row.z.get(q))
+                .count();
             assert_eq!(
                 row.phase & 1,
                 y_count as u8 & 1,
@@ -1054,7 +1087,10 @@ mod tests {
         let mut basis: Vec<Option<Vec<bool>>> = (0..width).map(|_| None).collect();
         let mut rank = 0usize;
         for row in &simulator.generators {
-            let mut vector = (0..row.x.len).map(|q| row.x.get(q)).chain((0..row.z.len).map(|q| row.z.get(q))).collect::<Vec<_>>();
+            let mut vector = (0..row.x.len)
+                .map(|q| row.x.get(q))
+                .chain((0..row.z.len).map(|q| row.z.get(q)))
+                .collect::<Vec<_>>();
             let mut inserted = false;
             for pivot in 0..width {
                 if !vector[pivot] {
