@@ -262,10 +262,7 @@ impl StabilizerSimulator {
     /// Executes one shot while retaining only the final classical register.
     /// This avoids allocating measurement diagnostics and generator strings in
     /// the aggregated-counts path.
-    fn run_classical_register(
-        circuit: &Circuit,
-        seed: u64,
-    ) -> Result<Vec<bool>, SimulationError> {
+    fn run_classical_register(circuit: &Circuit, seed: u64) -> Result<Vec<bool>, SimulationError> {
         let mut simulator = Self::new(circuit.num_qubits, seed)?;
         let mut classical_bits = Vec::new();
         classical_bits
