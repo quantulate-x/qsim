@@ -34,3 +34,16 @@ cargo test --all-targets
 ```
 
 QSim consumes the versioned circuit model from [QCI](https://github.com/quantulatex/qci).
+
+## Multi-shot execution
+
+Use `StabilizerSimulator::run_shots(&circuit, shots, seed)` to execute independent
+shots from the all-zero initial state. QCI validation and backend capability
+preflight run once per batch; each shot starts with a fresh stabilizer tableau.
+The returned `Vec<SimulationResult>` is ordered by shot. A zero-shot batch
+returns an empty vector after validating the circuit.
+
+A deterministic SplitMix64 stream derives one seed per shot from the supplied
+batch seed. Repeating the same request with the same crate version and seed
+replays the same ordered results. This API is synchronous and currently returns
+per-shot details rather than aggregated counts.
