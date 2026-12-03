@@ -400,7 +400,13 @@ impl StabilizerSimulator {
             }
             if let Some(pivot) = reduced.first_x() {
                 basis[pivot] = Some(reduced);
-            } else if reduced.z[qubit] {
+            } else if reduced.z[qubit]
+                && reduced
+                    .z
+                    .iter()
+                    .enumerate()
+                    .all(|(index, value)| *value == (index == qubit))
+            {
                 return match reduced.phase {
                     0 => Ok(false),
                     2 => Ok(true),
