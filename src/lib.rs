@@ -159,20 +159,14 @@ impl StabilizerSimulator {
             supports_negative_controls: true,
             supports_measurement: true,
             supports_reset: true,
-            supported_features: vec![
-                "dynamic.measurement".to_owned(),
-                "dynamic.reset".to_owned(),
-            ],
+            supported_features: vec!["dynamic.measurement".to_owned(), "dynamic.reset".to_owned()],
         }
     }
 
     /// Executes a QCI circuit from |0...0>, returning classical results and
     /// the final stabilizer generators. The same seed and crate version replay
     /// the same random measurement stream.
-    pub fn run(
-        circuit: &Circuit,
-        seed: u64,
-    ) -> Result<SimulationResult, SimulationError> {
+    pub fn run(circuit: &Circuit, seed: u64) -> Result<SimulationResult, SimulationError> {
         circuit.validate_for_backend(&Self::capabilities())?;
         // Reject unsupported control forms before allocating state or applying
         // any operation, so preflight failure cannot leave a partial run.
@@ -277,14 +271,10 @@ impl StabilizerSimulator {
             Gate::H => self.apply_h(target),
             Gate::S => self.apply_s(target),
             Gate::Sdg => self.apply_sdg(target),
-            Gate::Cz => self.apply_cz(
-                operation.targets[0] as usize,
-                operation.targets[1] as usize,
-            ),
-            Gate::Swap => self.apply_swap(
-                operation.targets[0] as usize,
-                operation.targets[1] as usize,
-            ),
+            Gate::Cz => self.apply_cz(operation.targets[0] as usize, operation.targets[1] as usize),
+            Gate::Swap => {
+                self.apply_swap(operation.targets[0] as usize, operation.targets[1] as usize)
+            }
             gate => {
                 return Err(SimulationError::UnsupportedGate {
                     operation: operation_index,
