@@ -1033,12 +1033,23 @@ mod tests {
             });
         }
 
-        let counts = StabilizerSimulator::run_shots_counts(&input, 256, 0x4D45_4153_5552_45)
-            .unwrap();
+        let counts =
+            StabilizerSimulator::run_shots_counts(&input, 256, 0x4D45_4153_5552_45).unwrap();
         assert_eq!(counts.shots, 256);
         assert_eq!(counts.counts.len(), 2);
-        assert_eq!(counts.counts.get(&vec![false, false, false]).copied().unwrap_or(0)
-            + counts.counts.get(&vec![true, true, true]).copied().unwrap_or(0), 256);
+        assert_eq!(
+            counts
+                .counts
+                .get(&vec![false, false, false])
+                .copied()
+                .unwrap_or(0)
+                + counts
+                    .counts
+                    .get(&vec![true, true, true])
+                    .copied()
+                    .unwrap_or(0),
+            256
+        );
     }
 
     #[test]
