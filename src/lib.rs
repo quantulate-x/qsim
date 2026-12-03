@@ -56,15 +56,12 @@ impl PauliRow {
     }
 
     fn first_non_identity(&self) -> Option<usize> {
-        self.x
-            .iter()
-            .position(|value| *value)
-            .or_else(|| {
-                self.z
-                    .iter()
-                    .position(|value| *value)
-                    .map(|index| self.x.len() + index)
-            })
+        self.x.iter().position(|value| *value).or_else(|| {
+            self.z
+                .iter()
+                .position(|value| *value)
+                .map(|index| self.x.len() + index)
+        })
     }
 }
 
