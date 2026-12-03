@@ -23,7 +23,7 @@ Measurement randomness is initialized from a caller-provided 64-bit seed using a
 
 ## Correctness validation
 
-The test suite includes a randomized differential check against QCI's state-vector reference: 32 reproducibly generated Clifford circuits (2–5 qubits, 24–56 gates each) are sampled for 768 shots each. The observed computational-basis distributions are compared using total variation distance with a fixed test threshold. This is statistical coverage for the tested circuit family, not a proof of correctness for every circuit or every backend operation.
+The test suite includes a randomized differential check against QCI's state-vector reference: 32 reproducibly generated Clifford circuits (2–5 qubits, 24–56 gates each) are sampled for 768 shots each. The observed computational-basis distributions are compared using total variation distance with a fixed test threshold. A separate randomized invariant test checks Hermiticity, pairwise commutation, and generator independence after each generated Clifford operation and each measurement collapse. These checks exercise internal tableau consistency in addition to output-distribution comparison. This is test coverage for the implemented subset, not a proof of correctness for every circuit or every backend operation.
 
 ## Development
 
