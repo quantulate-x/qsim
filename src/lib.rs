@@ -747,6 +747,86 @@ mod tests {
         input
     }
 
+    fn assert_tableau_invariants(simulator: &StabilizerSimulator) {
+        let width = simulator.num_qubits * 2;
+
+        for row in &simulator.generators {
+            let y_count = row
+                .x
+                .iter()
+                .zip(&row.z)
+                .filter(|(x, z)| **x && **z)
+                .count();
+            assert_eq!(
+                row.phase & 1,
+                y_count as u8 & 1,
+                "generator must represent a Hermitian Pauli"
+            );
+        }
+
+        for left in 0..simulator.generators.len() {
+            for right in (left + 1)..simulator.generators.len() {
+                let a = &simulator.generators[left];
+                let b = &simulator.generators[right];
+                let anticommutes = (0..simulator.num_qubits)
+                    .fold(false, |parity, qubit| {
+                        parity ^ (a.x[qubit] && b.z[qubit])
+                            ^ (a.z[qubit] && b.x[qubit])
+                    });
+                assert!(!anticommutes, "stabilizer generators must commute");
+            }
+        }
+
+        let mut basis: Vec<Option<Vec<bool>>> = (0..width).map(|_| None).collect();
+        let mut rank = 0usize;
+        for row in &simulator.generators {
+            let mut vector = row.x.iter().chain(&row.z).copied().collect::<Vec<_>>();
+            let mut inserted = false;
+            for pivot in 0..width {
+                if !vector[pivot] {
+                    continue;
+                }
+                if let Some(existing) = &basis[pivot] {
+                    for (bit, value) in vector.iter_mut().zip(existing) {
+                        *bit ^= *value;
+                    }
+                } else {
+                    basis[pivot] = Some(vector);
+                    rank += 1;
+                    inserted = true;
+                    break;
+                }
+            }
+            assert!(inserted, "stabilizer generators must be independent");
+        }
+        assert_eq!(rank, simulator.num_qubits);
+    }
+
+    #[test]
+    fn randomized_clifford_operations_preserve_tableau_invariants() {
+        for case in 0..32 {
+            let num_qubits = 2 + (case % 4) as u32;
+            let input = randomized_clifford_circuit(
+                0x5441_424C_4541_5500_u64 ^ (case as u64 * 0x9E37_79B9),
+                num_qubits,
+            );
+            let mut simulator = StabilizerSimulator::new(num_qubits, case as u64).unwrap();
+            assert_tableau_invariants(&simulator);
+
+            for (operation_index, operation) in input.operations.iter().enumerate() {
+                if let Operation::Gate(gate) = operation {
+                    simulator.apply_gate(gate, operation_index).unwrap();
+                    assert_tableau_invariants(&simulator);
+                }
+            }
+
+            for qubit in 0..num_qubits as usize {
+                simulator.measure_z(qubit).unwrap();
+                assert_tableau_invariants(&simulator);
+            }
+        }
+    }
+
     #[test]
     fn randomized_clifford_measurement_distributions_match_statevector_reference() {
         const SHOTS: usize = 768;
