@@ -751,12 +751,7 @@ mod tests {
         let width = simulator.num_qubits * 2;
 
         for row in &simulator.generators {
-            let y_count = row
-                .x
-                .iter()
-                .zip(&row.z)
-                .filter(|(x, z)| **x && **z)
-                .count();
+            let y_count = row.x.iter().zip(&row.z).filter(|(x, z)| **x && **z).count();
             assert_eq!(
                 row.phase & 1,
                 y_count as u8 & 1,
@@ -769,9 +764,8 @@ mod tests {
                 let a = &simulator.generators[left];
                 let b = &simulator.generators[right];
                 let anticommutes = (0..simulator.num_qubits).fold(false, |parity, qubit| {
-                        parity ^ (a.x[qubit] && b.z[qubit])
-                            ^ (a.z[qubit] && b.x[qubit])
-                    });
+                    parity ^ (a.x[qubit] && b.z[qubit]) ^ (a.z[qubit] && b.x[qubit])
+                });
                 assert!(!anticommutes, "stabilizer generators must commute");
             }
         }
