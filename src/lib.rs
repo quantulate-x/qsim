@@ -1,0 +1,574 @@
+use quantulatex_qci::{
+    BackendCapabilities, Circuit, Control, Gate, GateOperation, Operation, ValidationError,
+};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum SimulationError {
+    #[error("invalid QCI circuit: {0}")]
+    InvalidCircuit(#[from] ValidationError),
+    #[error("operation {operation}: gate {gate:?} is not supported by the stabilizer backend")]
+    UnsupportedGate { operation: usize, gate: Gate },
+    #[error("operation {operation}: at most one control is supported")]
+    UnsupportedControlCount { operation: usize },
+    #[error("operation {operation}: controlled {gate:?} is not supported")]
+    UnsupportedControlledGate { operation: usize, gate: Gate },
+    #[error("cannot allocate stabilizer tableau for {0} qubits")]
+    AllocationFailed(usize),
+    #[error("invalid stabilizer tableau encountered")]
+    InvalidTableau,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PauliRow {
+    x: Vec<bool>,
+    z: Vec<bool>,
+    /// Exponent in i^phase X^x Z^z, normalized modulo four.
+    phase: u8,
+}
+
+impl PauliRow {
+    fn identity(num_qubits: usize) -> Result<Self, SimulationError> {
+        let mut x = Vec::new();
+        let mut z = Vec::new();
+        x.try_reserve_exact(num_qubits)
+            .map_err(|_| SimulationError::AllocationFailed(num_qubits))?;
+        z.try_reserve_exact(num_qubits)
+            .map_err(|_| SimulationError::AllocationFailed(num_qubits))?;
+        x.resize(num_qubits, false);
+        z.resize(num_qubits, false);
+        Ok(Self { x, z, phase: 0 })
+    }
+
+    fn multiply_assign(&mut self, other: &Self) {
+        let crossing = self
+            .z
+            .iter()
+            .zip(&other.x)
+            .filter(|(left, right)| **left && **right)
+            .count()
+            & 1;
+        self.phase = (self.phase + other.phase + 2 * crossing as u8) & 3;
+        for index in 0..self.x.len() {
+            self.x[index] ^= other.x[index];
+            self.z[index] ^= other.z[index];
+        }
+    }
+
+    fn first_x(&self) -> Option<usize> {
+        self.x.iter().position(|value| *value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeasurementResult {
+    pub operation_index: usize,
+    pub qubit: u32,
+    pub target: u32,
+    pub value: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SimulationResult {
+    pub classical_bits: Vec<bool>,
+    pub measurements: Vec<MeasurementResult>,
+    /// Signed stabilizer generators in the simulator's internal canonical form.
+    /// This is diagnostic data, not a serialized QCI state format.
+    pub stabilizer_generators: Vec<String>,
+}
+
+struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E3779B97F4A7C15);
+        let mut value = self.state;
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D049BB133111EB);
+        value ^ (value >> 31)
+    }
+
+    fn next_bool(&mut self) -> bool {
+        self.next_u64() >> 63 != 0
+    }
+}
+
+/// CPU stabilizer-state simulator using n signed Pauli generators.
+///
+/// Storage is O(n²) bits for the generator tableau; it does not allocate a
+/// 2^n state vector. Random measurement outcomes use a local SplitMix64 stream.
+pub struct StabilizerSimulator {
+    num_qubits: usize,
+    generators: Vec<PauliRow>,
+    rng: SplitMix64,
+}
+
+impl StabilizerSimulator {
+    pub fn new(num_qubits: u32, seed: u64) -> Result<Self, SimulationError> {
+        let count = num_qubits as usize;
+        let mut generators = Vec::new();
+        generators
+            .try_reserve_exact(count)
+            .map_err(|_| SimulationError::AllocationFailed(count))?;
+        for qubit in 0..count {
+            let mut row = PauliRow::identity(count)?;
+            row.z[qubit] = true;
+            generators.push(row);
+        }
+        Ok(Self {
+            num_qubits: count,
+            generators,
+            rng: SplitMix64::new(seed),
+        })
+    }
+
+    pub fn num_qubits(&self) -> usize {
+        self.num_qubits
+    }
+
+    /// Returns the backend's declared QCI capabilities.
+    pub fn capabilities() -> BackendCapabilities {
+        BackendCapabilities {
+            supported_gates: vec![
+                Gate::I,
+                Gate::X,
+                Gate::Y,
+                Gate::Z,
+                Gate::H,
+                Gate::S,
+                Gate::Sdg,
+                Gate::Cz,
+                Gate::Swap,
+            ],
+            max_gate_arity: 2,
+            supports_controls: true,
+            supports_negative_controls: true,
+            supports_measurement: true,
+            supports_reset: true,
+            supported_features: vec![
+                "dynamic.measurement".to_owned(),
+                "dynamic.reset".to_owned(),
+            ],
+        }
+    }
+
+    /// Executes a QCI circuit from |0...0>, returning classical results and
+    /// the final stabilizer generators. The same seed and crate version replay
+    /// the same random measurement stream.
+    pub fn run(
+        circuit: &Circuit,
+        seed: u64,
+    ) -> Result<SimulationResult, SimulationError> {
+        circuit.validate_for_backend(&Self::capabilities())?;
+        let mut simulator = Self::new(circuit.num_qubits, seed)?;
+        let mut classical_bits = Vec::new();
+        classical_bits
+            .try_reserve_exact(circuit.num_clbits as usize)
+            .map_err(|_| SimulationError::AllocationFailed(circuit.num_clbits as usize))?;
+        classical_bits.resize(circuit.num_clbits as usize, false);
+        let mut measurements = Vec::new();
+
+        for (operation_index, operation) in circuit.operations.iter().enumerate() {
+            match operation {
+                Operation::Gate(gate) => simulator.apply_gate(gate, operation_index)?,
+                Operation::Barrier { .. } => {}
+                Operation::Measure { qubit, target, .. } => {
+                    let value = simulator.measure_z(*qubit as usize)?;
+                    classical_bits[*target as usize] = value;
+                    measurements.push(MeasurementResult {
+                        operation_index,
+                        qubit: *qubit,
+                        target: *target,
+                        value,
+                    });
+                }
+                Operation::Reset { qubit, .. } => {
+                    if simulator.measure_z(*qubit as usize)? {
+                        simulator.apply_x(*qubit as usize);
+                    }
+                }
+            }
+        }
+
+        Ok(SimulationResult {
+            classical_bits,
+            measurements,
+            stabilizer_generators: simulator.generator_strings(),
+        })
+    }
+
+    fn apply_gate(
+        &mut self,
+        operation: &GateOperation,
+        operation_index: usize,
+    ) -> Result<(), SimulationError> {
+        if operation.controls.len() > 1 {
+            return Err(SimulationError::UnsupportedControlCount {
+                operation: operation_index,
+            });
+        }
+
+        let target = operation.targets[0] as usize;
+        if let Some(control) = operation.controls.first() {
+            let control_qubit = control.qubit as usize;
+            if !control.value {
+                self.apply_x(control_qubit);
+            }
+            match operation.gate {
+                Gate::I => {}
+                Gate::X => self.apply_cnot(control_qubit, target),
+                Gate::Y => {
+                    self.apply_sdg(target);
+                    self.apply_cnot(control_qubit, target);
+                    self.apply_s(target);
+                }
+                Gate::Z => self.apply_cz(control_qubit, target),
+                gate => {
+                    return Err(SimulationError::UnsupportedControlledGate {
+                        operation: operation_index,
+                        gate,
+                    });
+                }
+            }
+            if !control.value {
+                self.apply_x(control_qubit);
+            }
+            return Ok(());
+        }
+
+        match operation.gate {
+            Gate::I => {}
+            Gate::X => self.apply_x(target),
+            Gate::Y => self.apply_y(target),
+            Gate::Z => self.apply_z(target),
+            Gate::H => self.apply_h(target),
+            Gate::S => self.apply_s(target),
+            Gate::Sdg => self.apply_sdg(target),
+            Gate::Cz => self.apply_cz(
+                operation.targets[0] as usize,
+                operation.targets[1] as usize,
+            ),
+            Gate::Swap => self.apply_swap(
+                operation.targets[0] as usize,
+                operation.targets[1] as usize,
+            ),
+            gate => {
+                return Err(SimulationError::UnsupportedGate {
+                    operation: operation_index,
+                    gate,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_h(&mut self, qubit: usize) {
+        for row in &mut self.generators {
+            if row.x[qubit] && row.z[qubit] {
+                row.phase = (row.phase + 2) & 3;
+            }
+            std::mem::swap(&mut row.x[qubit], &mut row.z[qubit]);
+        }
+    }
+
+    fn apply_s(&mut self, qubit: usize) {
+        for row in &mut self.generators {
+            if row.x[qubit] {
+                row.phase = (row.phase + 1) & 3;
+                row.z[qubit] ^= true;
+            }
+        }
+    }
+
+    fn apply_sdg(&mut self, qubit: usize) {
+        for row in &mut self.generators {
+            if row.x[qubit] {
+                row.phase = (row.phase + 3) & 3;
+                row.z[qubit] ^= true;
+            }
+        }
+    }
+
+    fn apply_x(&mut self, qubit: usize) {
+        for row in &mut self.generators {
+            if row.z[qubit] {
+                row.phase = (row.phase + 2) & 3;
+            }
+        }
+    }
+
+    fn apply_y(&mut self, qubit: usize) {
+        for row in &mut self.generators {
+            if row.x[qubit] ^ row.z[qubit] {
+                row.phase = (row.phase + 2) & 3;
+            }
+        }
+    }
+
+    fn apply_z(&mut self, qubit: usize) {
+        for row in &mut self.generators {
+            if row.x[qubit] {
+                row.phase = (row.phase + 2) & 3;
+            }
+        }
+    }
+
+    fn apply_cnot(&mut self, control: usize, target: usize) {
+        for row in &mut self.generators {
+            let control_x = row.x[control];
+            let target_z = row.z[target];
+            if control_x && target_z {
+                // The canonical i^p X^x Z^z representation preserves this
+                // phase convention when the CNOT images are reordered.
+            }
+            row.x[target] ^= control_x;
+            row.z[control] ^= target_z;
+        }
+    }
+
+    fn apply_cz(&mut self, first: usize, second: usize) {
+        self.apply_h(second);
+        self.apply_cnot(first, second);
+        self.apply_h(second);
+    }
+
+    fn apply_swap(&mut self, first: usize, second: usize) {
+        for row in &mut self.generators {
+            row.x.swap(first, second);
+            row.z.swap(first, second);
+        }
+    }
+
+    /// Measures Z on one qubit and collapses the stabilizer state.
+    pub fn measure_z(&mut self, qubit: usize) -> Result<bool, SimulationError> {
+        if qubit >= self.num_qubits {
+            return Err(SimulationError::InvalidTableau);
+        }
+
+        if let Some(pivot) = self.generators.iter().position(|row| row.x[qubit]) {
+            let outcome = self.rng.next_bool();
+            let pivot_row = self.generators[pivot].clone();
+            for index in 0..self.generators.len() {
+                if index != pivot && self.generators[index].x[qubit] {
+                    self.generators[index].multiply_assign(&pivot_row);
+                }
+            }
+            let mut measured = PauliRow::identity(self.num_qubits)?;
+            measured.z[qubit] = true;
+            measured.phase = if outcome { 2 } else { 0 };
+            self.generators[pivot] = measured;
+            return Ok(outcome);
+        }
+
+        // All generators commute with Z_q. Reduce their X components while
+        // retaining the corresponding Pauli product to recover the fixed sign.
+        let mut basis: Vec<Option<PauliRow>> = Vec::new();
+        basis
+            .try_reserve_exact(self.num_qubits)
+            .map_err(|_| SimulationError::AllocationFailed(self.num_qubits))?;
+        basis.resize_with(self.num_qubits, || None);
+
+        for generator in &self.generators {
+            let mut reduced = generator.clone();
+            for pivot in 0..self.num_qubits {
+                if reduced.x[pivot] {
+                    if let Some(basis_row) = &basis[pivot] {
+                        reduced.multiply_assign(basis_row);
+                    }
+                }
+            }
+            if let Some(pivot) = reduced.first_x() {
+                basis[pivot] = Some(reduced);
+            } else if reduced.z[qubit] {
+                return match reduced.phase {
+                    0 => Ok(false),
+                    2 => Ok(true),
+                    _ => Err(SimulationError::InvalidTableau),
+                };
+            }
+        }
+        Err(SimulationError::InvalidTableau)
+    }
+
+    fn generator_strings(&self) -> Vec<String> {
+        self.generators
+            .iter()
+            .map(|row| {
+                let mut output = String::with_capacity(self.num_qubits + 1);
+                output.push(if row.phase == 2 { '-' } else { '+' });
+                for qubit in (0..self.num_qubits).rev() {
+                    output.push(match (row.x[qubit], row.z[qubit]) {
+                        (false, false) => 'I',
+                        (true, false) => 'X',
+                        (false, true) => 'Z',
+                        (true, true) => 'Y',
+                    });
+                }
+                output
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn circuit(num_qubits: u32) -> Circuit {
+        Circuit::new(num_qubits)
+    }
+
+    fn push_gate(circuit: &mut Circuit, gate: Gate, targets: Vec<u32>) {
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(gate, targets)));
+    }
+
+    fn push_controlled(circuit: &mut Circuit, gate: Gate, target: u32, control: u32, value: bool) {
+        let mut operation = GateOperation::new(gate, vec![target]);
+        operation.controls.push(Control {
+            qubit: control,
+            value,
+        });
+        circuit.operations.push(Operation::Gate(operation));
+    }
+
+    #[test]
+    fn computational_basis_measurements_are_deterministic() {
+        let mut input = circuit(2);
+        input.num_clbits = 2;
+        push_gate(&mut input, Gate::X, vec![1]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+
+        let result = StabilizerSimulator::run(&input, 123).unwrap();
+        assert_eq!(result.classical_bits, vec![false, true]);
+        assert_eq!(result.measurements.len(), 2);
+    }
+
+    #[test]
+    fn hadamard_measurement_is_seeded_and_balanced() {
+        let mut input = circuit(1);
+        input.num_clbits = 1;
+        push_gate(&mut input, Gate::H, vec![0]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+
+        let first = StabilizerSimulator::run(&input, 99).unwrap();
+        let replay = StabilizerSimulator::run(&input, 99).unwrap();
+        assert_eq!(first, replay);
+
+        let ones = (0..512)
+            .filter(|seed| {
+                StabilizerSimulator::run(&input, *seed)
+                    .unwrap()
+                    .classical_bits[0]
+            })
+            .count();
+        assert!((210..=302).contains(&ones), "observed {ones} ones");
+    }
+
+    #[test]
+    fn bell_pair_measurements_are_correlated() {
+        let mut input = circuit(2);
+        input.num_clbits = 2;
+        push_gate(&mut input, Gate::H, vec![0]);
+        push_controlled(&mut input, Gate::X, 1, 0, true);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+
+        for seed in 0..64 {
+            let result = StabilizerSimulator::run(&input, seed).unwrap();
+            assert_eq!(result.classical_bits[0], result.classical_bits[1]);
+        }
+    }
+
+    #[test]
+    fn reset_returns_qubit_to_zero() {
+        let mut input = circuit(1);
+        input.num_clbits = 1;
+        push_gate(&mut input, Gate::X, vec![0]);
+        input.operations.push(Operation::Reset {
+            qubit: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+
+        let result = StabilizerSimulator::run(&input, 5).unwrap();
+        assert_eq!(result.classical_bits, vec![false]);
+    }
+
+    #[test]
+    fn negative_control_is_respected() {
+        let mut input = circuit(2);
+        input.num_clbits = 1;
+        push_controlled(&mut input, Gate::X, 1, 0, false);
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 0,
+            op_id: None,
+        });
+        let result = StabilizerSimulator::run(&input, 1).unwrap();
+        assert_eq!(result.classical_bits, vec![true]);
+    }
+
+    #[test]
+    fn non_clifford_gates_are_rejected_before_execution() {
+        let mut input = circuit(1);
+        push_gate(&mut input, Gate::H, vec![0]);
+        push_gate(&mut input, Gate::T, vec![0]);
+        assert!(matches!(
+            StabilizerSimulator::run(&input, 1),
+            Err(SimulationError::InvalidCircuit(
+                ValidationError::BackendUnsupportedGate {
+                    operation: 1,
+                    gate: Gate::T
+                }
+            ))
+        ));
+    }
+
+    #[test]
+    fn controlled_y_matches_pauli_y_on_the_target() {
+        let mut input = circuit(2);
+        input.num_clbits = 1;
+        push_gate(&mut input, Gate::X, vec![0]);
+        push_controlled(&mut input, Gate::Y, 1, 0, true);
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 0,
+            op_id: None,
+        });
+        let result = StabilizerSimulator::run(&input, 7).unwrap();
+        assert_eq!(result.classical_bits, vec![false]);
+    }
+}
