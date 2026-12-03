@@ -674,6 +674,140 @@ mod tests {
         ));
     }
 
+
+    struct TestRng(u64);
+
+    impl TestRng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
+            let mut value = self.0;
+            value = (value ^ (value >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+            value = (value ^ (value >> 27)).wrapping_mul(0x94D049BB133111EB);
+            value ^ (value >> 31)
+        }
+
+        fn index(&mut self, upper: usize) -> usize {
+            (self.next() as usize) % upper
+        }
+
+        fn bit(&mut self) -> bool {
+            self.next() & 1 != 0
+        }
+    }
+
+    fn randomized_clifford_circuit(seed: u64, num_qubits: u32) -> Circuit {
+        let mut rng = TestRng(seed);
+        let mut input = circuit(num_qubits);
+        let gate_count = 24 + rng.index(33);
+
+        for _ in 0..gate_count {
+            let target = rng.index(num_qubits as usize) as u32;
+            match rng.index(12) {
+                0 => push_gate(&mut input, Gate::H, vec![target]),
+                1 => push_gate(&mut input, Gate::S, vec![target]),
+                2 => push_gate(&mut input, Gate::Sdg, vec![target]),
+                3 => push_gate(&mut input, Gate::X, vec![target]),
+                4 => push_gate(&mut input, Gate::Y, vec![target]),
+                5 => push_gate(&mut input, Gate::Z, vec![target]),
+                6 => push_gate(&mut input, Gate::I, vec![target]),
+                7 | 8 => {
+                    let mut control = rng.index(num_qubits as usize - 1) as u32;
+                    if control >= target {
+                        control += 1;
+                    }
+                    push_controlled(&mut input, Gate::X, target, control, rng.bit());
+                }
+                9 => {
+                    let mut control = rng.index(num_qubits as usize - 1) as u32;
+                    if control >= target {
+                        control += 1;
+                    }
+                    push_controlled(&mut input, Gate::Y, target, control, rng.bit());
+                }
+                10 => {
+                    let mut control = rng.index(num_qubits as usize - 1) as u32;
+                    if control >= target {
+                        control += 1;
+                    }
+                    push_controlled(&mut input, Gate::Z, target, control, rng.bit());
+                }
+                _ => {
+                    let mut other = rng.index(num_qubits as usize - 1) as u32;
+                    if other >= target {
+                        other += 1;
+                    }
+                    if rng.bit() {
+                        push_gate(&mut input, Gate::Cz, vec![target, other]);
+                    } else {
+                        push_gate(&mut input, Gate::Swap, vec![target, other]);
+                    }
+                }
+            }
+        }
+
+        input
+    }
+
+    #[test]
+    fn randomized_clifford_measurement_distributions_match_statevector_reference() {
+        const SHOTS: usize = 768;
+        const CIRCUITS: usize = 32;
+
+        for case in 0..CIRCUITS {
+            let num_qubits = 2 + (case % 4) as u32;
+            let unitary = randomized_clifford_circuit(
+                0x5143_494d_0000_0000_u64 ^ (case as u64 * 0x9E37_79B9),
+                num_qubits,
+            );
+            let state = run_statevector(&unitary).unwrap();
+            let expected: Vec<f64> = state
+                .iter()
+                .map(|amplitude| amplitude.re * amplitude.re + amplitude.im * amplitude.im)
+                .collect();
+
+            let mut measured = unitary;
+            measured.num_clbits = num_qubits;
+            for qubit in 0..num_qubits {
+                measured.operations.push(Operation::Measure {
+                    qubit,
+                    target: qubit,
+                    op_id: None,
+                });
+            }
+
+            let mut counts = vec![0usize; expected.len()];
+            for shot in 0..SHOTS {
+                let seed = (case as u64).wrapping_mul(0xD1B5_4A32_D192_ED03)
+                    ^ shot as u64
+                    ^ 0xA076_1D64_78BD_642F;
+                let result = StabilizerSimulator::run(&measured, seed).unwrap();
+                let basis = result
+                    .classical_bits
+                    .iter()
+                    .enumerate()
+                    .fold(0usize, |value, (bit, set)| {
+                        value | (usize::from(*set) << bit)
+                    });
+                counts[basis] += 1;
+            }
+
+            let total_variation = expected
+                .iter()
+                .enumerate()
+                .map(|(basis, probability)| {
+                    let observed = counts[basis] as f64 / SHOTS as f64;
+                    (observed - probability).abs()
+                })
+                .sum::<f64>()
+                * 0.5;
+
+            assert!(
+                total_variation < 0.16,
+                "random circuit {case} ({num_qubits} qubits): total variation distance {total_variation:.4}"
+            );
+        }
+    }
+
     #[test]
     fn controlled_y_matches_pauli_y_on_the_target() {
         let mut input = circuit(2);
