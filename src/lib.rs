@@ -128,6 +128,19 @@ impl PauliRow {
         })
     }
 
+    fn clear(&mut self) {
+        self.x.clear();
+        self.z.clear();
+        self.phase = 0;
+    }
+
+    fn copy_from(&mut self, other: &Self) {
+        debug_assert_eq!(self.x.len, other.x.len);
+        self.x.words.copy_from_slice(&other.x.words);
+        self.z.words.copy_from_slice(&other.z.words);
+        self.phase = other.phase;
+    }
+
     fn multiply_assign(&mut self, other: &Self) {
         let crossing = self.z.intersection_parity(&other.x);
         self.phase = (self.phase + other.phase + 2 * crossing as u8) & 3;
@@ -201,6 +214,48 @@ impl SplitMix64 {
     }
 }
 
+struct MeasurementWorkspace {
+    basis: Vec<Option<PauliRow>>,
+    occupied: Vec<bool>,
+    reduced: PauliRow,
+    target: PauliRow,
+    pivot: PauliRow,
+}
+
+impl MeasurementWorkspace {
+    fn new(num_qubits: usize) -> Result<Self, SimulationError> {
+        let width = num_qubits
+            .checked_mul(2)
+            .ok_or(SimulationError::AllocationFailed(num_qubits))?;
+        let mut basis = Vec::new();
+        basis
+            .try_reserve_exact(width)
+            .map_err(|_| SimulationError::AllocationFailed(width))?;
+        basis.resize_with(width, || None);
+
+        let mut occupied = Vec::new();
+        occupied
+            .try_reserve_exact(width)
+            .map_err(|_| SimulationError::AllocationFailed(width))?;
+        occupied.resize(width, false);
+
+        Ok(Self {
+            basis,
+            occupied,
+            reduced: PauliRow::identity(num_qubits)?,
+            target: PauliRow::identity(num_qubits)?,
+            pivot: PauliRow::identity(num_qubits)?,
+        })
+    }
+
+    fn clear_basis(&mut self) {
+        self.occupied.fill(false);
+        for row in self.basis.iter_mut().flatten() {
+            row.clear();
+        }
+    }
+}
+
 /// CPU stabilizer-state simulator using n signed Pauli generators.
 ///
 /// Storage is O(n²) bits for the generator tableau; it does not allocate a
@@ -208,6 +263,7 @@ impl SplitMix64 {
 pub struct StabilizerSimulator {
     num_qubits: usize,
     generators: Vec<PauliRow>,
+    measurement_workspace: MeasurementWorkspace,
     rng: SplitMix64,
 }
 
@@ -226,6 +282,7 @@ impl StabilizerSimulator {
         Ok(Self {
             num_qubits: count,
             generators,
+            measurement_workspace: MeasurementWorkspace::new(count)?,
             rng: SplitMix64::new(seed),
         })
     }
@@ -575,65 +632,80 @@ impl StabilizerSimulator {
 
         if let Some(pivot) = self.generators.iter().position(|row| row.x.get(qubit)) {
             let outcome = self.rng.next_bool();
-            let pivot_row = self.generators[pivot].clone();
+            self.measurement_workspace
+                .pivot
+                .copy_from(&self.generators[pivot]);
             for index in 0..self.generators.len() {
                 if index != pivot && self.generators[index].x.get(qubit) {
-                    self.generators[index].multiply_assign(&pivot_row);
+                    self.generators[index]
+                        .multiply_assign(&self.measurement_workspace.pivot);
                 }
             }
-            let mut measured = PauliRow::identity(self.num_qubits)?;
-            measured.z.set(qubit, true);
-            measured.phase = if outcome { 2 } else { 0 };
-            self.generators[pivot] = measured;
+            self.measurement_workspace.target.clear();
+            self.measurement_workspace.target.z.set(qubit, true);
+            self.measurement_workspace.target.phase = if outcome { 2 } else { 0 };
+            std::mem::swap(
+                &mut self.generators[pivot],
+                &mut self.measurement_workspace.target,
+            );
             return Ok(outcome);
         }
 
-        // All generators commute with Z_q. Build a row-echelon basis over
-        // the full 2n-bit Pauli vector space, then express exactly +Z_q or
-        // -Z_q in the stabilizer group. Looking only for a zero-X row that
-        // happens to contain Z_q is insufficient when the kernel has rank > 1.
-        let width = self
-            .num_qubits
-            .checked_mul(2)
-            .ok_or(SimulationError::AllocationFailed(self.num_qubits))?;
-        let mut basis: Vec<Option<PauliRow>> = Vec::new();
-        basis
-            .try_reserve_exact(width)
-            .map_err(|_| SimulationError::AllocationFailed(self.num_qubits))?;
-        basis.resize_with(width, || None);
+        // All generators commute with Z_q. Reuse the row-echelon basis and
+        // scratch rows across measurements while retaining the full 2n-bit
+        // Pauli-space reduction needed to identify deterministic outcomes.
+        let num_qubits = self.num_qubits;
+        let workspace = &mut self.measurement_workspace;
+        workspace.clear_basis();
+        let MeasurementWorkspace {
+            basis,
+            occupied,
+            reduced,
+            target,
+            ..
+        } = workspace;
 
         for generator in &self.generators {
-            let mut reduced = generator.clone();
+            reduced.copy_from(generator);
             for (pivot, basis_slot) in basis.iter_mut().enumerate() {
-                let bit_is_set = if pivot < self.num_qubits {
+                let bit_is_set = if pivot < num_qubits {
                     reduced.x.get(pivot)
                 } else {
-                    reduced.z.get(pivot - self.num_qubits)
+                    reduced.z.get(pivot - num_qubits)
                 };
                 if bit_is_set {
-                    if let Some(basis_row) = basis_slot {
-                        reduced.multiply_assign(basis_row);
+                    if occupied[pivot] {
+                        reduced.multiply_assign(
+                            basis_slot.as_ref().ok_or(SimulationError::InvalidTableau)?,
+                        );
                     } else {
-                        *basis_slot = Some(reduced);
+                        let basis_row = basis_slot.get_or_insert_with(|| {
+                            PauliRow::identity(num_qubits)
+                                .expect("workspace row allocation was preflighted")
+                        });
+                        basis_row.copy_from(reduced);
+                        occupied[pivot] = true;
                         break;
                     }
                 }
             }
         }
 
-        let mut target = PauliRow::identity(self.num_qubits)?;
+        target.clear();
         target.z.set(qubit, true);
         for (pivot, basis_slot) in basis.iter().enumerate() {
-            let bit_is_set = if pivot < self.num_qubits {
+            let bit_is_set = if pivot < num_qubits {
                 target.x.get(pivot)
             } else {
-                target.z.get(pivot - self.num_qubits)
+                target.z.get(pivot - num_qubits)
             };
             if bit_is_set {
-                let Some(basis_row) = basis_slot else {
+                if !occupied[pivot] {
                     return Err(SimulationError::InvalidTableau);
-                };
-                target.multiply_assign(basis_row);
+                }
+                target.multiply_assign(
+                    basis_slot.as_ref().ok_or(SimulationError::InvalidTableau)?,
+                );
             }
         }
         if target.first_non_identity().is_some() {
