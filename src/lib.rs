@@ -666,46 +666,38 @@ impl StabilizerSimulator {
 
         for generator in &self.generators {
             reduced.copy_from(generator);
-            for (pivot, basis_slot) in basis.iter_mut().enumerate() {
-                let bit_is_set = if pivot < num_qubits {
-                    reduced.x.get(pivot)
+            while let Some(pivot) = reduced.first_non_identity() {
+                if occupied[pivot] {
+                    reduced.multiply_assign(
+                        basis[pivot]
+                            .as_ref()
+                            .ok_or(SimulationError::InvalidTableau)?,
+                    );
                 } else {
-                    reduced.z.get(pivot - num_qubits)
-                };
-                if bit_is_set {
-                    if occupied[pivot] {
-                        reduced.multiply_assign(
-                            basis_slot.as_ref().ok_or(SimulationError::InvalidTableau)?,
-                        );
-                    } else {
-                        if basis_slot.is_none() {
-                            *basis_slot = Some(PauliRow::identity(num_qubits)?);
-                        }
-                        basis_slot
-                            .as_mut()
-                            .ok_or(SimulationError::InvalidTableau)?
-                            .copy_from(reduced);
-                        occupied[pivot] = true;
-                        break;
+                    if basis[pivot].is_none() {
+                        basis[pivot] = Some(PauliRow::identity(num_qubits)?);
                     }
+                    basis[pivot]
+                        .as_mut()
+                        .ok_or(SimulationError::InvalidTableau)?
+                        .copy_from(reduced);
+                    occupied[pivot] = true;
+                    break;
                 }
             }
         }
 
         target.clear();
         target.z.set(qubit, true);
-        for (pivot, basis_slot) in basis.iter().enumerate() {
-            let bit_is_set = if pivot < num_qubits {
-                target.x.get(pivot)
-            } else {
-                target.z.get(pivot - num_qubits)
-            };
-            if bit_is_set {
-                if !occupied[pivot] {
-                    return Err(SimulationError::InvalidTableau);
-                }
-                target.multiply_assign(basis_slot.as_ref().ok_or(SimulationError::InvalidTableau)?);
+        while let Some(pivot) = target.first_non_identity() {
+            if !occupied[pivot] {
+                return Err(SimulationError::InvalidTableau);
             }
+            target.multiply_assign(
+                basis[pivot]
+                    .as_ref()
+                    .ok_or(SimulationError::InvalidTableau)?,
+            );
         }
         if target.first_non_identity().is_some() {
             return Err(SimulationError::InvalidTableau);
