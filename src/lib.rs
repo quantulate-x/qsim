@@ -1074,13 +1074,15 @@ mod tests {
         assert!(simulator.measurement_workspace.basis_valid);
 
         // A gate changes the tableau and invalidates the cached basis.
-        simulator.apply_x(2);
+        let x_gate = GateOperation::new(Gate::X, vec![2]);
+        simulator.apply_gate(&x_gate, 0).unwrap();
         assert!(!simulator.measurement_workspace.basis_valid);
         assert!(simulator.measure_z(2).unwrap());
         assert!(simulator.measurement_workspace.basis_valid);
 
         // A random measurement changes the tableau and invalidates it again.
-        simulator.apply_h(0);
+        let h_gate = GateOperation::new(Gate::H, vec![0]);
+        simulator.apply_gate(&h_gate, 1).unwrap();
         assert!(!simulator.measurement_workspace.basis_valid);
         let _ = simulator.measure_z(0).unwrap();
         assert!(!simulator.measurement_workspace.basis_valid);
