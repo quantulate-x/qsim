@@ -220,6 +220,7 @@ struct MeasurementWorkspace {
     reduced: PauliRow,
     target: PauliRow,
     pivot: PauliRow,
+    basis_valid: bool,
 }
 
 impl MeasurementWorkspace {
@@ -245,10 +246,16 @@ impl MeasurementWorkspace {
             reduced: PauliRow::identity(num_qubits)?,
             target: PauliRow::identity(num_qubits)?,
             pivot: PauliRow::identity(num_qubits)?,
+            basis_valid: false,
         })
     }
 
+    fn invalidate_basis(&mut self) {
+        self.basis_valid = false;
+    }
+
     fn clear_basis(&mut self) {
+        self.basis_valid = false;
         self.occupied.fill(false);
         for row in self.basis.iter_mut().flatten() {
             row.clear();
@@ -290,6 +297,7 @@ impl StabilizerSimulator {
     /// Reinitializes the tableau and random stream for an independent shot.
     /// Existing row and bit-vector allocations are retained.
     fn reset_for_shot(&mut self, seed: u64) {
+        self.measurement_workspace.invalidate_basis();
         for (qubit, row) in self.generators.iter_mut().enumerate() {
             row.x.clear();
             row.z.clear();
@@ -493,6 +501,9 @@ impl StabilizerSimulator {
         }
 
         let target = operation.targets[0] as usize;
+        if operation.gate != Gate::I {
+            self.measurement_workspace.invalidate_basis();
+        }
         if let Some(control) = operation.controls.first() {
             let control_qubit = control.qubit as usize;
             if !control.value {
@@ -631,6 +642,7 @@ impl StabilizerSimulator {
         }
 
         if let Some(pivot) = self.generators.iter().position(|row| row.x.get(qubit)) {
+            self.measurement_workspace.invalidate_basis();
             let outcome = self.rng.next_bool();
             self.measurement_workspace
                 .pivot
@@ -655,7 +667,9 @@ impl StabilizerSimulator {
         // Pauli-space reduction needed to identify deterministic outcomes.
         let num_qubits = self.num_qubits;
         let workspace = &mut self.measurement_workspace;
-        workspace.clear_basis();
+        if !workspace.basis_valid {
+            workspace.clear_basis();
+        }
         let MeasurementWorkspace {
             basis,
             occupied,
@@ -686,6 +700,7 @@ impl StabilizerSimulator {
                 }
             }
         }
+        workspace.basis_valid = true;
 
         target.clear();
         target.z.set(qubit, true);
