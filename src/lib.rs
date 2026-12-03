@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use quantulatex_qci::{
     BackendCapabilities, Circuit, Gate, GateOperation, Operation, ValidationError,
 };
@@ -71,6 +72,26 @@ pub struct MeasurementResult {
     pub qubit: u32,
     pub target: u32,
     pub value: bool,
+}
+
+/// Aggregated counts keyed by the complete final classical register.
+///
+/// Bit vectors use the same order as the classical_bits field in
+/// SimulationResult: index zero is the lowest-index classical bit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShotCounts {
+    pub shots: usize,
+    pub counts: BTreeMap<Vec<bool>, usize>,
+}
+
+impl ShotCounts {
+    /// Returns the empirical probability for one complete classical bit string.
+    /// Returns None when the bit string was not observed (or has wrong width).
+    pub fn probability(&self, classical_bits: &[bool]) -> Option<f64> {
+        self.counts
+            .get(classical_bits)
+            .map(|count| *count as f64 / self.shots as f64)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +209,30 @@ impl StabilizerSimulator {
             results.push(Self::run_validated(circuit, seeds.next_u64())?);
         }
         Ok(results)
+    }
+
+    /// Executes independent shots and aggregates complete classical-register
+    /// bit strings without retaining each shot's diagnostic result.
+    ///
+    /// Validation and backend preflight are performed once. Each shot starts
+    /// from |0...0> and receives a deterministic child seed. Counts are keyed
+    /// by classical_bits in the same bit order as SimulationResult.
+    pub fn run_shots_counts(
+        circuit: &Circuit,
+        shots: usize,
+        seed: u64,
+    ) -> Result<ShotCounts, SimulationError> {
+        Self::validate_circuit(circuit)?;
+        let mut counts = BTreeMap::new();
+        let mut seeds = SplitMix64::new(seed);
+        for _ in 0..shots {
+            let result = Self::run_validated(circuit, seeds.next_u64())?;
+            let count = counts.entry(result.classical_bits).or_insert(0usize);
+            *count = count
+                .checked_add(1)
+                .ok_or(SimulationError::AllocationFailed(shots))?;
+        }
+        Ok(ShotCounts { shots, counts })
     }
 
     fn validate_circuit(circuit: &Circuit) -> Result<(), SimulationError> {
@@ -532,6 +577,55 @@ mod tests {
         assert!(StabilizerSimulator::run_shots(&input, 0, 7)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn run_shots_counts_aggregate_bitstrings_and_probabilities() {
+        let mut input = circuit(2);
+        input.num_clbits = 2;
+        push_gate(&mut input, Gate::H, vec![0]);
+        push_gate(&mut input, Gate::Cz, vec![0, 1]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+
+        let result =
+            StabilizerSimulator::run_shots_counts(&input, 512, 0x434F_554E_5453).unwrap();
+        assert_eq!(result.shots, 512);
+        assert_eq!(result.counts.values().sum::<usize>(), 512);
+        assert_eq!(result.counts.len(), 2);
+        assert!(result.counts.contains_key(&vec![false, false]));
+        assert!(result.counts.contains_key(&vec![true, false]));
+        assert!((result.probability(&[false, false]).unwrap() - 0.5).abs() < 0.1);
+        assert!(result.probability(&[true, true]).is_none());
+    }
+
+    #[test]
+    fn run_shots_counts_handles_zero_shots_and_preflights() {
+        let input = circuit(1);
+        let empty = StabilizerSimulator::run_shots_counts(&input, 0, 7).unwrap();
+        assert_eq!(empty.shots, 0);
+        assert!(empty.counts.is_empty());
+        assert_eq!(empty.probability(&[]), None);
+
+        let mut invalid = circuit(1);
+        push_gate(&mut invalid, Gate::T, vec![0]);
+        assert!(matches!(
+            StabilizerSimulator::run_shots_counts(&invalid, 0, 7),
+            Err(SimulationError::InvalidCircuit(
+                ValidationError::BackendUnsupportedGate {
+                    operation: 0,
+                    gate: Gate::T
+                }
+            ))
+        ));
     }
 
     #[test]
