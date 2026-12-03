@@ -364,10 +364,15 @@ impl StabilizerSimulator {
         // The detailed API must retain each shot's output, but its internal
         // tableau and measurement workspace do not need to be reallocated.
         let mut simulator = Self::new(circuit.num_qubits, seed)?;
+        let measurement_count = Self::measurement_count(circuit);
         let mut seeds = SplitMix64::new(seed);
         for _ in 0..shots {
             simulator.reset_for_shot(seeds.next_u64());
-            results.push(Self::run_validated_with_simulator(circuit, &mut simulator)?);
+            results.push(Self::run_validated_with_simulator(
+                circuit,
+                &mut simulator,
+                measurement_count,
+            )?);
         }
         Ok(results)
     }
@@ -461,23 +466,31 @@ impl StabilizerSimulator {
 
     fn run_validated(circuit: &Circuit, seed: u64) -> Result<SimulationResult, SimulationError> {
         let mut simulator = Self::new(circuit.num_qubits, seed)?;
-        Self::run_validated_with_simulator(circuit, &mut simulator)
+        Self::run_validated_with_simulator(
+            circuit,
+            &mut simulator,
+            Self::measurement_count(circuit),
+        )
+    }
+
+    fn measurement_count(circuit: &Circuit) -> usize {
+        circuit
+            .operations
+            .iter()
+            .filter(|operation| matches!(operation, Operation::Measure { .. }))
+            .count()
     }
 
     fn run_validated_with_simulator(
         circuit: &Circuit,
         simulator: &mut StabilizerSimulator,
+        measurement_count: usize,
     ) -> Result<SimulationResult, SimulationError> {
         let mut classical_bits = Vec::new();
         classical_bits
             .try_reserve_exact(circuit.num_clbits as usize)
             .map_err(|_| SimulationError::AllocationFailed(circuit.num_clbits as usize))?;
         classical_bits.resize(circuit.num_clbits as usize, false);
-        let measurement_count = circuit
-            .operations
-            .iter()
-            .filter(|operation| matches!(operation, Operation::Measure { .. }))
-            .count();
         let mut measurements = Vec::new();
         measurements
             .try_reserve_exact(measurement_count)
