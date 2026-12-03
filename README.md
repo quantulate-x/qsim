@@ -21,6 +21,10 @@ T, Tdg, arbitrary rotations, multi-controlled operations, controlled non-Pauli g
 
 Measurement randomness is initialized from a caller-provided 64-bit seed using a local SplitMix64 stream. Replays are deterministic for the same crate version and seed. Cross-version and cross-backend bit-for-bit compatibility is not promised.
 
+## Correctness validation
+
+The test suite includes a randomized differential check against QCI's state-vector reference: 32 reproducibly generated Clifford circuits (2–5 qubits, 24–56 gates each) are sampled for 768 shots each. The observed computational-basis distributions are compared using total variation distance with a fixed test threshold. This is statistical coverage for the tested circuit family, not a proof of correctness for every circuit or every backend operation.
+
 ## Development
 
 ```sh
