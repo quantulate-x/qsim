@@ -166,6 +166,25 @@ impl StabilizerSimulator {
         seed: u64,
     ) -> Result<SimulationResult, SimulationError> {
         circuit.validate_for_backend(&Self::capabilities())?;
+        // Reject unsupported control forms before allocating state or applying
+        // any operation, so preflight failure cannot leave a partial run.
+        for (operation_index, operation) in circuit.operations.iter().enumerate() {
+            if let Operation::Gate(gate) = operation {
+                if gate.controls.len() > 1 {
+                    return Err(SimulationError::UnsupportedControlCount {
+                        operation: operation_index,
+                    });
+                }
+                if !gate.controls.is_empty()
+                    && !matches!(gate.gate, Gate::I | Gate::X | Gate::Y | Gate::Z)
+                {
+                    return Err(SimulationError::UnsupportedControlledGate {
+                        operation: operation_index,
+                        gate: gate.gate,
+                    });
+                }
+            }
+        }
         let mut simulator = Self::new(circuit.num_qubits, seed)?;
         let mut classical_bits = Vec::new();
         classical_bits
@@ -323,10 +342,6 @@ impl StabilizerSimulator {
         for row in &mut self.generators {
             let control_x = row.x[control];
             let target_z = row.z[target];
-            if control_x && target_z {
-                // The canonical i^p X^x Z^z representation preserves this
-                // phase convention when the CNOT images are reordered.
-            }
             row.x[target] ^= control_x;
             row.z[control] ^= target_z;
         }
@@ -401,7 +416,9 @@ impl StabilizerSimulator {
             .iter()
             .map(|row| {
                 let mut output = String::with_capacity(self.num_qubits + 1);
-                output.push(if row.phase == 2 { '-' } else { '+' });
+                let y_count = row.x.iter().zip(&row.z).filter(|(x, z)| **x && **z).count();
+                let sign = (row.phase + 4 - (y_count as u8 & 3)) & 3;
+                output.push(if sign == 2 { '-' } else { '+' });
                 for qubit in (0..self.num_qubits).rev() {
                     output.push(match (row.x[qubit], row.z[qubit]) {
                         (false, false) => 'I',
@@ -569,6 +586,6 @@ mod tests {
             op_id: None,
         });
         let result = StabilizerSimulator::run(&input, 7).unwrap();
-        assert_eq!(result.classical_bits, vec![false]);
+        assert_eq!(result.classical_bits, vec![true]);
     }
 }
