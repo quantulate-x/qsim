@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
 use quantulatex_qci::{
     BackendCapabilities, Circuit, Gate, GateOperation, Operation, ValidationError,
 };
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -596,8 +596,7 @@ mod tests {
             op_id: None,
         });
 
-        let result =
-            StabilizerSimulator::run_shots_counts(&input, 512, 0x434F_554E_5453).unwrap();
+        let result = StabilizerSimulator::run_shots_counts(&input, 512, 0x434F_554E_5453).unwrap();
         assert_eq!(result.shots, 512);
         assert_eq!(result.counts.values().sum::<usize>(), 512);
         assert_eq!(result.counts.len(), 2);
