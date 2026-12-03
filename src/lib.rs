@@ -472,7 +472,7 @@ impl StabilizerSimulator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quantulatex_qci::Control;
+    use quantulatex_qci::{run_statevector, Control};
 
     fn circuit(num_qubits: u32) -> Circuit {
         Circuit::new(num_qubits)
@@ -618,6 +618,57 @@ mod tests {
         });
         let result = StabilizerSimulator::run(&input, 1).unwrap();
         assert_eq!(result.classical_bits, vec![true]);
+    }
+
+    #[test]
+    fn sampled_clifford_distribution_matches_statevector_reference() {
+        let mut unitary = circuit(3);
+        push_gate(&mut unitary, Gate::H, vec![0]);
+        push_gate(&mut unitary, Gate::H, vec![1]);
+        push_gate(&mut unitary, Gate::Cz, vec![0, 1]);
+        push_gate(&mut unitary, Gate::S, vec![0]);
+        push_controlled(&mut unitary, Gate::X, 2, 1, true);
+        push_gate(&mut unitary, Gate::H, vec![2]);
+        push_gate(&mut unitary, Gate::Sdg, vec![1]);
+        push_gate(&mut unitary, Gate::Swap, vec![0, 2]);
+
+        let state = run_statevector(&unitary).unwrap();
+        let expected: Vec<f64> = state
+            .iter()
+            .map(|amplitude| amplitude.re * amplitude.re + amplitude.im * amplitude.im)
+            .collect();
+
+        let mut measured = unitary;
+        measured.num_clbits = 3;
+        for qubit in 0..3 {
+            measured.operations.push(Operation::Measure {
+                qubit,
+                target: qubit,
+                op_id: None,
+            });
+        }
+
+        let shots = 2048usize;
+        let mut counts = [0usize; 8];
+        for seed in 0..shots as u64 {
+            let result = StabilizerSimulator::run(&measured, seed).unwrap();
+            let basis_index = result
+                .classical_bits
+                .iter()
+                .enumerate()
+                .fold(0usize, |value, (bit, set)| {
+                    value | (usize::from(*set) << bit)
+                });
+            counts[basis_index] += 1;
+        }
+
+        for (basis, probability) in expected.iter().enumerate() {
+            let observed = counts[basis] as f64 / shots as f64;
+            assert!(
+                (observed - probability).abs() < 0.04,
+                "basis {basis}: expected {probability}, observed {observed}"
+            );
+        }
     }
 
     #[test]
