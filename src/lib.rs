@@ -88,6 +88,16 @@ impl PackedBits {
             })
     }
 
+    fn intersection_count_mod4(&self, other: &Self) -> u8 {
+        debug_assert_eq!(self.len, other.len);
+        self.words
+            .iter()
+            .zip(&other.words)
+            .fold(0u32, |count, (left, right)| {
+                (count + (left & right).count_ones()) & 3
+            }) as u8
+    }
+
     fn intersection_parity(&self, other: &Self) -> bool {
         debug_assert_eq!(self.len, other.len);
         self.words
@@ -641,10 +651,8 @@ impl StabilizerSimulator {
             .iter()
             .map(|row| {
                 let mut output = String::with_capacity(self.num_qubits + 1);
-                let y_count = (0..row.x.len)
-                    .filter(|&q| row.x.get(q) && row.z.get(q))
-                    .count();
-                let sign = (row.phase + 4 - (y_count as u8 & 3)) & 3;
+                let y_count_mod4 = row.x.intersection_count_mod4(&row.z);
+                let sign = (row.phase + 4 - y_count_mod4) & 3;
                 output.push(if sign == 2 { '-' } else { '+' });
                 for qubit in (0..self.num_qubits).rev() {
                     output.push(match (row.x.get(qubit), row.z.get(qubit)) {
@@ -704,6 +712,8 @@ mod tests {
                 assert!(bits.get(width - 1));
             }
             let clone = bits.clone();
+            let expected_mod4 = (0..width).filter(|&index| index % 3 == 0).count() as u8 & 3;
+            assert_eq!(bits.intersection_count_mod4(&clone), expected_mod4);
             bits.xor_assign(&clone);
             assert_eq!(bits.first_set(), None);
             assert!(!bits.intersection_parity(&clone));
