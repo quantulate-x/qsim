@@ -226,8 +226,8 @@ impl StabilizerSimulator {
         let mut counts = BTreeMap::new();
         let mut seeds = SplitMix64::new(seed);
         for _ in 0..shots {
-            let result = Self::run_validated(circuit, seeds.next_u64())?;
-            let count = counts.entry(result.classical_bits).or_insert(0usize);
+            let classical_bits = Self::run_classical_register(circuit, seeds.next_u64())?;
+            let count = counts.entry(classical_bits).or_insert(0usize);
             *count = count
                 .checked_add(1)
                 .ok_or(SimulationError::AllocationFailed(shots))?;
@@ -257,6 +257,37 @@ impl StabilizerSimulator {
             }
         }
         Ok(())
+    }
+
+    /// Executes one shot while retaining only the final classical register.
+    /// This avoids allocating measurement diagnostics and generator strings in
+    /// the aggregated-counts path.
+    fn run_classical_register(
+        circuit: &Circuit,
+        seed: u64,
+    ) -> Result<Vec<bool>, SimulationError> {
+        let mut simulator = Self::new(circuit.num_qubits, seed)?;
+        let mut classical_bits = Vec::new();
+        classical_bits
+            .try_reserve_exact(circuit.num_clbits as usize)
+            .map_err(|_| SimulationError::AllocationFailed(circuit.num_clbits as usize))?;
+        classical_bits.resize(circuit.num_clbits as usize, false);
+
+        for (operation_index, operation) in circuit.operations.iter().enumerate() {
+            match operation {
+                Operation::Gate(gate) => simulator.apply_gate(gate, operation_index)?,
+                Operation::Barrier { .. } => {}
+                Operation::Measure { qubit, target, .. } => {
+                    classical_bits[*target as usize] = simulator.measure_z(*qubit as usize)?;
+                }
+                Operation::Reset { qubit, .. } => {
+                    if simulator.measure_z(*qubit as usize)? {
+                        simulator.apply_x(*qubit as usize);
+                    }
+                }
+            }
+        }
+        Ok(classical_bits)
     }
 
     fn run_validated(circuit: &Circuit, seed: u64) -> Result<SimulationResult, SimulationError> {
@@ -604,6 +635,32 @@ mod tests {
         assert!(result.counts.contains_key(&vec![true, false]));
         assert!((result.probability(&[false, false]).unwrap() - 0.5).abs() < 0.1);
         assert!(result.probability(&[true, true]).is_none());
+    }
+
+    #[test]
+    fn run_shots_counts_matches_detailed_shot_aggregation() {
+        let mut input = circuit(2);
+        input.num_clbits = 2;
+        push_gate(&mut input, Gate::H, vec![0]);
+        push_gate(&mut input, Gate::Cz, vec![0, 1]);
+        input.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        input.operations.push(Operation::Measure {
+            qubit: 1,
+            target: 1,
+            op_id: None,
+        });
+
+        let detailed = StabilizerSimulator::run_shots(&input, 128, 99).unwrap();
+        let counts = StabilizerSimulator::run_shots_counts(&input, 128, 99).unwrap();
+        let mut expected = BTreeMap::new();
+        for shot in detailed {
+            *expected.entry(shot.classical_bits).or_insert(0usize) += 1;
+        }
+        assert_eq!(counts.counts, expected);
     }
 
     #[test]
