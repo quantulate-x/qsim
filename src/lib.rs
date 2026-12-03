@@ -1,5 +1,5 @@
 use quantulatex_qci::{
-    BackendCapabilities, Circuit, Control, Gate, GateOperation, Operation, ValidationError,
+    BackendCapabilities, Circuit, Gate, GateOperation, Operation, ValidationError,
 };
 use thiserror::Error;
 
@@ -442,6 +442,7 @@ impl StabilizerSimulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use quantulatex_qci::Control;
 
     fn circuit(num_qubits: u32) -> Circuit {
         Circuit::new(num_qubits)
