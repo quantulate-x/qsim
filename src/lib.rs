@@ -534,7 +534,7 @@ impl StabilizerSimulator {
             let outcome = self.rng.next_bool();
             let pivot_row = self.generators[pivot].clone();
             for index in 0..self.generators.len() {
-                if index != pivot && self.generators[index].x[qubit] {
+                if index != pivot && self.generators[index].x.get(qubit) {
                     self.generators[index].multiply_assign(&pivot_row);
                 }
             }
