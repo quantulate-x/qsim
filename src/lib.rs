@@ -1020,6 +1020,28 @@ mod tests {
     }
 
     #[test]
+    fn measurement_workspace_reuses_rows_across_random_and_deterministic_shots() {
+        let mut input = circuit(2);
+        input.num_clbits = 3;
+        push_gate(&mut input, Gate::H, vec![0]);
+        push_controlled(&mut input, Gate::X, 1, 0, true);
+        for (qubit, target) in [(0, 0), (1, 1), (1, 2)] {
+            input.operations.push(Operation::Measure {
+                qubit,
+                target,
+                op_id: None,
+            });
+        }
+
+        let counts = StabilizerSimulator::run_shots_counts(&input, 256, 0x4D45_4153_5552_45)
+            .unwrap();
+        assert_eq!(counts.shots, 256);
+        assert_eq!(counts.counts.len(), 2);
+        assert_eq!(counts.counts.get(&vec![false, false, false]).copied().unwrap_or(0)
+            + counts.counts.get(&vec![true, true, true]).copied().unwrap_or(0), 256);
+    }
+
+    #[test]
     fn reset_returns_qubit_to_zero() {
         let mut input = circuit(1);
         input.num_clbits = 1;
