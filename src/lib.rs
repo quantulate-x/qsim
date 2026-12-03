@@ -445,7 +445,7 @@ impl StabilizerSimulator {
             2 => Ok(true),
             _ => Err(SimulationError::InvalidTableau),
         }
-
+    }
 
     fn generator_strings(&self) -> Vec<String> {
         self.generators
