@@ -55,6 +55,10 @@ impl PackedBits {
         }
     }
 
+    fn clear(&mut self) {
+        self.words.fill(0);
+    }
+
     #[inline]
     fn toggle(&mut self, index: usize) {
         debug_assert!(index < self.len);
@@ -220,8 +224,8 @@ impl StabilizerSimulator {
     /// Existing row and bit-vector allocations are retained.
     fn reset_for_shot(&mut self, seed: u64) {
         for (qubit, row) in self.generators.iter_mut().enumerate() {
-            row.x.fill(false);
-            row.z.fill(false);
+            row.x.clear();
+            row.z.clear();
             row.z.set(qubit, true);
             row.phase = 0;
         }
