@@ -154,6 +154,18 @@ impl StabilizerSimulator {
         })
     }
 
+    /// Reinitializes the tableau and random stream for an independent shot.
+    /// Existing row and bit-vector allocations are retained.
+    fn reset_for_shot(&mut self, seed: u64) {
+        for (qubit, row) in self.generators.iter_mut().enumerate() {
+            row.x.fill(false);
+            row.z.fill(false);
+            row.z[qubit] = true;
+            row.phase = 0;
+        }
+        self.rng = SplitMix64::new(seed);
+    }
+
     pub fn num_qubits(&self) -> usize {
         self.num_qubits
     }
@@ -224,13 +236,26 @@ impl StabilizerSimulator {
     ) -> Result<ShotCounts, SimulationError> {
         Self::validate_circuit(circuit)?;
         let mut counts = BTreeMap::new();
+        if shots == 0 {
+            return Ok(ShotCounts { shots, counts });
+        }
+
+        let mut simulator = Self::new(circuit.num_qubits, seed)?;
+        let mut classical_bits = Vec::new();
+        classical_bits
+            .try_reserve_exact(circuit.num_clbits as usize)
+            .map_err(|_| SimulationError::AllocationFailed(circuit.num_clbits as usize))?;
+        classical_bits.resize(circuit.num_clbits as usize, false);
+
         let mut seeds = SplitMix64::new(seed);
         for _ in 0..shots {
-            let classical_bits = Self::run_classical_register(circuit, seeds.next_u64())?;
-            let count = counts.entry(classical_bits).or_insert(0usize);
-            *count = count
-                .checked_add(1)
-                .ok_or(SimulationError::AllocationFailed(shots))?;
+            simulator.reset_for_shot(seeds.next_u64());
+            Self::run_classical_register_into(circuit, &mut simulator, &mut classical_bits)?;
+            if let Some(count) = counts.get_mut(&classical_bits) {
+                *count += 1;
+            } else {
+                counts.insert(classical_bits.clone(), 1);
+            }
         }
         Ok(ShotCounts { shots, counts })
     }
@@ -262,14 +287,12 @@ impl StabilizerSimulator {
     /// Executes one shot while retaining only the final classical register.
     /// This avoids allocating measurement diagnostics and generator strings in
     /// the aggregated-counts path.
-    fn run_classical_register(circuit: &Circuit, seed: u64) -> Result<Vec<bool>, SimulationError> {
-        let mut simulator = Self::new(circuit.num_qubits, seed)?;
-        let mut classical_bits = Vec::new();
-        classical_bits
-            .try_reserve_exact(circuit.num_clbits as usize)
-            .map_err(|_| SimulationError::AllocationFailed(circuit.num_clbits as usize))?;
-        classical_bits.resize(circuit.num_clbits as usize, false);
-
+    fn run_classical_register_into(
+        circuit: &Circuit,
+        simulator: &mut StabilizerSimulator,
+        classical_bits: &mut Vec<bool>,
+    ) -> Result<(), SimulationError> {
+        classical_bits.fill(false);
         for (operation_index, operation) in circuit.operations.iter().enumerate() {
             match operation {
                 Operation::Gate(gate) => simulator.apply_gate(gate, operation_index)?,
@@ -284,7 +307,7 @@ impl StabilizerSimulator {
                 }
             }
         }
-        Ok(classical_bits)
+        Ok(())
     }
 
     fn run_validated(circuit: &Circuit, seed: u64) -> Result<SimulationResult, SimulationError> {
