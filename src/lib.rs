@@ -53,6 +53,8 @@ pub enum SimulationError {
         operation: usize,
         mode: ExecutionMode,
     },
+    #[error("backend {backend} failed during execution: {message}")]
+    BackendExecutionFailed { backend: String, message: String },
     #[error("reference execution failed: {0}")]
     ReferenceExecution(#[from] ExecutionError),
 }
