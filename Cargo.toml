@@ -1,10 +1,10 @@
 [package]
-name = "quantulatex-qsim"
+name = "quantulate-x-qsim"
 version = "0.1.0"
 edition = "2021"
 description = "CPU quantum simulation backends for Quantulate-X"
 
 [dependencies]
-quantulatex-qci = { git = "https://github.com/quantulate-x/qci", rev = "06f919942d747a76383325080a0ad08300fb6c83", default-features = false }
+quantulate-x-qci = { git = "https://github.com/quantulate-x/qci", rev = "06f919942d747a76383325080a0ad08300fb6c83", default-features = false }
 num-complex = "0.4"
 thiserror = "2"
