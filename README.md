@@ -70,8 +70,9 @@ model.
 `BackendRegistry` provides explicit, allocation-free lookup and dispatch for
 the built-in backends via `BackendKind::StateVector` and
 `BackendKind::Stabilizer`. It does not choose a backend automatically or
-infer preference from registry order; that responsibility is reserved for a
-future planner.
+infer preference from registry order; automatic selection is owned by the separate QPlanner repository. QPlanner
+uses QSim's capability and request-preflight contract; QSim does not depend on
+QPlanner.
 
 `backend.validate(&circuit)` runs reusable structural and capability preflight
 through the selected `ExecutionBackend`; the underlying
@@ -79,7 +80,8 @@ through the selected `ExecutionBackend`; the underlying
 reusable. Capability declarations include supported gates, maximum gate arity
 and control count, controlled-gate support, negative controls, measurement,
 reset, and required features. A backend can run this check before allocating
-execution state. Control-count limits are expressed as data in the capability
+execution state. QPlanner consumes these declarations and the request-level
+compatibility API to select a backend without executing the circuit. Control-count limits are expressed as data in the capability
 declaration rather than being hard-coded into the generic preflight path.
 
 ## Initial stabilizer backend
