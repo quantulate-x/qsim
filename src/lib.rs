@@ -1886,6 +1886,21 @@ mod tests {
             ),
             Ok(ExecutionOutput::Trajectory(_))
         ));
+        assert!(matches!(
+            backend.execute(
+                &circuit,
+                ExecutionRequest::new(
+                    ExecutionMode::Shots {
+                        shots: 1,
+                        output: ShotOutput::AggregatedCounts
+                    },
+                    7
+                )
+            ),
+            Err(SimulationError::UnsupportedExecutionMode {
+                mode: ExecutionMode::Shots { .. }
+            })
+        ));
     }
 
     #[test]
@@ -1904,6 +1919,19 @@ mod tests {
                 .unwrap(),
             ExecutionOutput::Stabilizer(StabilizerSimulator::run(&circuit, 42).unwrap())
         );
+        assert!(matches!(
+            backend.execute(
+                &circuit,
+                ExecutionRequest::new(
+                    ExecutionMode::Shots {
+                        shots: 8,
+                        output: ShotOutput::Detailed
+                    },
+                    42
+                )
+            ),
+            Ok(ExecutionOutput::ShotResults(results)) if results.len() == 8
+        ));
         assert!(matches!(
             backend.execute(
                 &circuit,
