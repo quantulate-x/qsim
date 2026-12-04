@@ -32,6 +32,12 @@ including its multi-shot and aggregated-count entry points. The trait is
 intentionally a minimal execution boundary; it does not prescribe a shared
 state representation, scheduler, device memory model, or result format.
 
+`BackendCapabilities::validate_circuit(&circuit)` performs reusable structural
+and capability preflight independently of a concrete backend. Capability
+declarations include supported gates, maximum gate arity and control count,
+controlled-gate support, negative controls, measurement, reset, and required
+features. A backend can run this check before allocating execution state.
+
 ## Initial stabilizer backend
 
 The first backend is a pure-Rust stabilizer-state simulator using signed Pauli generators. It stores an $n$-generator tableau with $O(n^2)$ bits rather than allocating a $2^n$ state vector. Each generator's X and Z vectors are packed into `u64` words, so bitwise row multiplication and commutation-parity calculations operate a machine word at a time. Tests cover widths on both sides of 64-bit boundaries.
