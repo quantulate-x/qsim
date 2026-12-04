@@ -1,6 +1,6 @@
-# Quantulatex QSim
+# Quantulate-X QSim
 
-CPU quantum simulation backends for Quantulatex.
+CPU quantum simulation backends for Quantulate-X.
 
 ## Initial stabilizer backend
 
