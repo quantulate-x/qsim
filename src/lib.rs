@@ -1011,12 +1011,10 @@ mod tests {
         push_gate(&mut invalid, Gate::T, vec![0]);
         assert!(matches!(
             StabilizerSimulator::run_shots_counts(&invalid, 0, 7),
-            Err(SimulationError::InvalidCircuit(
-                ValidationError::BackendUnsupportedGate {
-                    operation: 0,
-                    gate: Gate::T
-                }
-            ))
+            Err(SimulationError::BackendUnsupportedGate {
+                operation: 0,
+                gate: Gate::T
+            })
         ));
     }
 
@@ -1026,12 +1024,10 @@ mod tests {
         push_gate(&mut input, Gate::T, vec![0]);
         assert!(matches!(
             StabilizerSimulator::run_shots(&input, 0, 7),
-            Err(SimulationError::InvalidCircuit(
-                ValidationError::BackendUnsupportedGate {
-                    operation: 0,
-                    gate: Gate::T
-                }
-            ))
+            Err(SimulationError::BackendUnsupportedGate {
+                operation: 0,
+                gate: Gate::T
+            })
         ));
     }
 
@@ -1281,12 +1277,10 @@ mod tests {
         push_gate(&mut input, Gate::T, vec![0]);
         assert!(matches!(
             StabilizerSimulator::run(&input, 1),
-            Err(SimulationError::InvalidCircuit(
-                ValidationError::BackendUnsupportedGate {
-                    operation: 1,
-                    gate: Gate::T
-                }
-            ))
+            Err(SimulationError::BackendUnsupportedGate {
+                operation: 1,
+                gate: Gate::T
+            })
         ));
     }
 
