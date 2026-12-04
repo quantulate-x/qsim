@@ -71,8 +71,9 @@ model.
 the built-in backends via `BackendKind::StateVector` and
 `BackendKind::Stabilizer`. It does not choose a backend automatically or
 infer preference from registry order; automatic selection is owned by the separate QPlanner repository. QPlanner
-uses QSim's capability and request-preflight contract; QSim does not depend on
-QPlanner.
+will use QSim's capability and request-compatibility interfaces; a side-effect-
+free request-level compatibility API is a prerequisite and is not implemented
+yet. QSim does not depend on QPlanner.
 
 `backend.validate(&circuit)` runs reusable structural and capability preflight
 through the selected `ExecutionBackend`; the underlying
@@ -80,7 +81,7 @@ through the selected `ExecutionBackend`; the underlying
 reusable. Capability declarations include supported gates, maximum gate arity
 and control count, controlled-gate support, negative controls, measurement,
 reset, and required features. A backend can run this check before allocating
-execution state. QPlanner consumes these declarations and the request-level
+execution state. QPlanner consumes these declarations and, once implemented, the request-level
 compatibility API to select a backend without executing the circuit. Control-count limits are expressed as data in the capability
 declaration rather than being hard-coded into the generic preflight path.
 
