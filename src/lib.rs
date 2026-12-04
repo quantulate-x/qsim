@@ -1197,6 +1197,12 @@ impl BackendId {
     }
 }
 
+impl From<BackendKind> for BackendId {
+    fn from(kind: BackendKind) -> Self {
+        Self::builtin(kind)
+    }
+}
+
 impl std::fmt::Display for BackendId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.as_str())
