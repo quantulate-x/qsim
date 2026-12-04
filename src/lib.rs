@@ -1620,6 +1620,17 @@ mod tests {
             Err(SimulationError::BackendControlsUnsupported(0))
         ));
 
+        capabilities.supports_controls = true;
+        capabilities.max_control_count = 0;
+        assert!(matches!(
+            capabilities.validate_circuit(&controlled),
+            Err(SimulationError::BackendControlCountExceeded {
+                operation: 0,
+                maximum: 0,
+                actual: 1
+            })
+        ));
+
         let mut measurement = circuit(1);
         measurement.num_clbits = 1;
         measurement.operations.push(Operation::Measure {
@@ -1639,6 +1650,7 @@ mod tests {
         let circuit = Circuit::new(1);
 
         assert_eq!(backend.capabilities(), &StabilizerSimulator::capabilities());
+        backend.validate(&circuit).unwrap();
         assert_eq!(
             backend.execute(&circuit, 42).unwrap(),
             StabilizerSimulator::run(&circuit, 42).unwrap()
