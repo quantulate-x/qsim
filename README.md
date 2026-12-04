@@ -2,6 +2,16 @@
 
 CPU quantum simulation backends for Quantulate-X.
 
+## Reference execution
+
+QSim owns the reference execution APIs that were previously part of QCI:
+
+- `run_statevector(&circuit)` executes unitary gates and barriers from the all-zero state and returns the final dense state vector.
+- `run_trajectory(&circuit, seed)` executes a seeded trajectory with Z-basis measurement, classical-bit writes, and reset.
+- `ExecutionError` and `TrajectoryResult` are QSim execution types, not part of the QCI IR API.
+
+These are correctness-oriented dense reference implementations with exponential state-vector memory requirements. They are intended for small circuits and differential testing, not as the large-circuit performance backend.
+
 ## Initial stabilizer backend
 
 The first backend is a pure-Rust stabilizer-state simulator using signed Pauli generators. It stores an $n$-generator tableau with $O(n^2)$ bits rather than allocating a $2^n$ state vector. Each generator's X and Z vectors are packed into `u64` words, so bitwise row multiplication and commutation-parity calculations operate a machine word at a time. Tests cover widths on both sides of 64-bit boundaries.
@@ -13,7 +23,7 @@ Initial support:
 - Computational-basis (Z) measurement with state collapse.
 - Reset through measurement and conditional X.
 - Barriers as state-preserving operations.
-- QCI backend capability preflight before execution.
+- QSim-owned backend capability preflight before execution.
 
 T, Tdg, arbitrary rotations, multi-controlled operations, controlled non-Pauli gates, and dynamic classical conditions are not supported by this backend. Unsupported operations are rejected before simulation starts.
 
@@ -38,7 +48,7 @@ QSim consumes the versioned circuit model from [QCI](https://github.com/quantula
 ## Multi-shot execution
 
 Use `StabilizerSimulator::run_shots(&circuit, shots, seed)` to execute independent
-shots from the all-zero initial state. QCI validation and backend capability
+shots from the all-zero initial state. QCI structural validation and QSim backend capability
 preflight run once per batch; one stabilizer tableau and measurement workspace
 are allocated for the batch and reinitialized in place for each independent shot.
 Each shot retains its own classical register, measurement list, and generator
