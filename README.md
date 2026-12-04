@@ -65,4 +65,4 @@ bit string. Unlike `run_shots`, this API does not retain one full
 
 ## QCI data path
 
-QSim uses the QCI typed Rust API directly. Its QCI dependency is built with default features disabled, so the optional Serde/JSON adapter is not pulled into the QSim dependency graph. Circuit validation and simulation do not serialize circuits.
+QSim uses the QCI typed Rust API directly. Its QCI dependency explicitly disables default features; the optional Serde/JSON adapter is not pulled into the QSim dependency graph. Circuit validation and simulation do not serialize circuits.
