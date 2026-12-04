@@ -1078,6 +1078,56 @@ impl ExecutionBackend for StateVectorBackend {
     }
 }
 
+/// Stable identifiers for the built-in execution backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BackendKind {
+    StateVector,
+    Stabilizer,
+}
+
+/// A zero-allocation registry of the built-in QSim backends.
+///
+/// This registry deliberately provides explicit lookup only. Automatic
+/// selection belongs to a future planner and must not be inferred from
+/// registration order.
+#[derive(Debug, Default)]
+pub struct BackendRegistry {
+    state_vector: StateVectorBackend,
+    stabilizer: StabilizerBackend,
+}
+
+impl BackendRegistry {
+    pub const fn new() -> Self {
+        Self {
+            state_vector: StateVectorBackend,
+            stabilizer: StabilizerBackend,
+        }
+    }
+
+    /// Returns the requested backend.
+    pub fn get(&self, kind: BackendKind) -> &dyn ExecutionBackend {
+        match kind {
+            BackendKind::StateVector => &self.state_vector,
+            BackendKind::Stabilizer => &self.stabilizer,
+        }
+    }
+
+    /// Lists built-in backends in a stable order.
+    pub const fn available() -> &'static [BackendKind] {
+        &[BackendKind::StateVector, BackendKind::Stabilizer]
+    }
+
+    /// Executes using an explicitly selected backend.
+    pub fn execute(
+        &self,
+        kind: BackendKind,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<ExecutionOutput, SimulationError> {
+        self.get(kind).execute(circuit, request)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1901,6 +1951,34 @@ mod tests {
                 mode: ExecutionMode::Shots { .. }
             })
         ));
+    }
+
+    #[test]
+    fn registry_selects_backends_explicitly_and_dispatches_requests() {
+        let registry = BackendRegistry::new();
+        assert_eq!(
+            BackendRegistry::available(),
+            &[BackendKind::StateVector, BackendKind::Stabilizer]
+        );
+
+        let circuit = Circuit::new(1);
+        let state = registry
+            .execute(
+                BackendKind::StateVector,
+                &circuit,
+                ExecutionRequest::new(ExecutionMode::StateVector, 0),
+            )
+            .unwrap();
+        assert!(matches!(state, ExecutionOutput::StateVector(_)));
+
+        let stabilizer = registry
+            .execute(
+                BackendKind::Stabilizer,
+                &circuit,
+                ExecutionRequest::new(ExecutionMode::Trajectory, 0),
+            )
+            .unwrap();
+        assert!(matches!(stabilizer, ExecutionOutput::Stabilizer(_)));
     }
 
     #[test]
