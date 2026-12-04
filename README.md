@@ -33,7 +33,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets
 ```
 
-QSim consumes the versioned circuit model from [QCI](https://github.com/quantulatex/qci).
+QSim consumes the versioned circuit model from [QCI](https://github.com/quantulate-x/qci).
 
 ## Multi-shot execution
 
