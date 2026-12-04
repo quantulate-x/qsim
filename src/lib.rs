@@ -451,9 +451,9 @@ static STATEVECTOR_CAPABILITIES: LazyLock<BackendCapabilities> =
             Gate::Swap,
         ],
         supports_negative_controls: true,
-        supports_measurement: false,
-        supports_reset: false,
-        supported_features: Vec::new(),
+        supports_measurement: true,
+        supports_reset: true,
+        supported_features: vec!["dynamic.measurement".to_owned(), "dynamic.reset".to_owned()],
     });
 
 fn statevector_capabilities() -> &'static BackendCapabilities {
@@ -1031,7 +1031,6 @@ impl ExecutionBackend for StabilizerBackend {
         circuit: &Circuit,
         request: ExecutionRequest,
     ) -> Result<ExecutionOutput, SimulationError> {
-        self.validate(circuit)?;
         match request.mode {
             ExecutionMode::StateVector => Err(SimulationError::UnsupportedExecutionMode {
                 mode: request.mode,
@@ -1861,8 +1860,13 @@ mod tests {
         assert_eq!(backend.capabilities(), statevector_capabilities());
         backend.validate(&circuit).unwrap();
         assert_eq!(
-            backend.execute(&circuit, 0).unwrap(),
-            run_statevector(&circuit).unwrap()
+            backend
+                .execute(
+                    &circuit,
+                    ExecutionRequest::new(ExecutionMode::StateVector, 0)
+                )
+                .unwrap(),
+            ExecutionOutput::StateVector(run_statevector(&circuit).unwrap())
         );
 
         let mut measured = circuit;
@@ -1872,9 +1876,22 @@ mod tests {
             target: 0,
             op_id: None,
         });
+        backend.validate(&measured).unwrap();
         assert!(matches!(
-            backend.validate(&measured),
-            Err(SimulationError::BackendMeasurementUnsupported(0))
+            backend.execute(
+                &measured,
+                ExecutionRequest::new(ExecutionMode::StateVector, 0)
+            ),
+            Err(SimulationError::ReferenceExecution(
+                ExecutionError::UnsupportedOperation(0)
+            ))
+        ));
+        assert!(matches!(
+            backend.execute(
+                &measured,
+                ExecutionRequest::new(ExecutionMode::Trajectory, 7)
+            ),
+            Ok(ExecutionOutput::Trajectory(_))
         ));
     }
 
@@ -1886,8 +1903,26 @@ mod tests {
         assert_eq!(backend.capabilities(), &StabilizerSimulator::capabilities());
         backend.validate(&circuit).unwrap();
         assert_eq!(
-            backend.execute(&circuit, 42).unwrap(),
-            StabilizerSimulator::run(&circuit, 42).unwrap()
+            backend
+                .execute(
+                    &circuit,
+                    ExecutionRequest::new(ExecutionMode::Trajectory, 42)
+                )
+                .unwrap(),
+            ExecutionOutput::Stabilizer(StabilizerSimulator::run(&circuit, 42).unwrap())
         );
+        assert!(matches!(
+            backend.execute(
+                &circuit,
+                ExecutionRequest::new(
+                    ExecutionMode::Shots {
+                        shots: 8,
+                        output: ShotOutput::AggregatedCounts
+                    },
+                    42
+                )
+            ),
+            Ok(ExecutionOutput::ShotCounts(ShotCounts { shots: 8, .. }))
+        ));
     }
 }
