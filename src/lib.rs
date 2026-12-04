@@ -1677,7 +1677,9 @@ mod tests {
         let mut feature_limited = StabilizerSimulator::capabilities();
         feature_limited.supported_features.clear();
         let mut required_feature = circuit(1);
-        required_feature.required_features.push("dynamic.measurement".to_owned());
+        required_feature
+            .required_features
+            .push("dynamic.measurement".to_owned());
         assert!(matches!(
             feature_limited.validate_circuit(&required_feature),
             Err(SimulationError::UnsupportedRequiredFeature(feature))
