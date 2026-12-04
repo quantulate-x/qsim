@@ -46,6 +46,8 @@ pub enum SimulationError {
     BackendResetUnsupported(usize),
     #[error("execution mode {mode:?} is not supported by this backend")]
     UnsupportedExecutionMode { mode: ExecutionMode },
+    #[error("operation {operation} is not supported in execution mode {mode:?}")]
+    UnsupportedOperationForMode { operation: usize, mode: ExecutionMode },
     #[error("reference execution failed: {0}")]
     ReferenceExecution(#[from] ExecutionError),
 }
@@ -1003,6 +1005,14 @@ pub trait ExecutionBackend {
         self.capabilities().validate_circuit(circuit)
     }
 
+    /// Checks whether this backend can honor the complete request without
+    /// executing the circuit or allocating simulator state.
+    fn validate_request(
+        &self,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<(), SimulationError>;
+
     fn execute(
         &self,
         circuit: &Circuit,
@@ -1023,11 +1033,26 @@ impl ExecutionBackend for StabilizerBackend {
         stabilizer_capabilities()
     }
 
+    fn validate_request(
+        &self,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<(), SimulationError> {
+        self.validate(circuit)?;
+        match request.mode {
+            ExecutionMode::StateVector => {
+                Err(SimulationError::UnsupportedExecutionMode { mode: request.mode })
+            }
+            ExecutionMode::Trajectory | ExecutionMode::Shots { .. } => Ok(()),
+        }
+    }
+
     fn execute(
         &self,
         circuit: &Circuit,
         request: ExecutionRequest,
     ) -> Result<ExecutionOutput, SimulationError> {
+        self.validate_request(circuit, request)?;
         match request.mode {
             ExecutionMode::StateVector => {
                 Err(SimulationError::UnsupportedExecutionMode { mode: request.mode })
@@ -1057,12 +1082,40 @@ impl ExecutionBackend for StateVectorBackend {
         statevector_capabilities()
     }
 
+    fn validate_request(
+        &self,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<(), SimulationError> {
+        self.validate(circuit)?;
+        match request.mode {
+            ExecutionMode::StateVector => {
+                if let Some((operation, _)) = circuit.operations.iter().enumerate().find(
+                    |(_, operation)| matches!(operation, Operation::Measure { .. } | Operation::Reset { .. }),
+                ) {
+                    return Err(SimulationError::UnsupportedOperationForMode {
+                        operation,
+                        mode: request.mode,
+                    });
+                }
+                if let Some(feature) = circuit.required_features.first() {
+                    return Err(SimulationError::UnsupportedRequiredFeature(feature.clone()));
+                }
+                Ok(())
+            }
+            ExecutionMode::Trajectory => Ok(()),
+            ExecutionMode::Shots { .. } => {
+                Err(SimulationError::UnsupportedExecutionMode { mode: request.mode })
+            }
+        }
+    }
+
     fn execute(
         &self,
         circuit: &Circuit,
         request: ExecutionRequest,
     ) -> Result<ExecutionOutput, SimulationError> {
-        self.validate(circuit)?;
+        self.validate_request(circuit, request)?;
         match request.mode {
             ExecutionMode::StateVector => {
                 Ok(ExecutionOutput::StateVector(run_statevector(circuit)?))
@@ -1115,6 +1168,16 @@ impl BackendRegistry {
     /// Lists built-in backends in a stable order.
     pub const fn available() -> &'static [BackendKind] {
         &[BackendKind::StateVector, BackendKind::Stabilizer]
+    }
+
+    /// Checks a complete request without executing it or allocating simulator state.
+    pub fn validate_request(
+        &self,
+        kind: BackendKind,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<(), SimulationError> {
+        self.get(kind).validate_request(circuit, request)
     }
 
     /// Executes using an explicitly selected backend.
@@ -1950,6 +2013,102 @@ mod tests {
             Err(SimulationError::UnsupportedExecutionMode {
                 mode: ExecutionMode::Shots { .. }
             })
+        ));
+    }
+
+    #[test]
+    fn request_preflight_checks_mode_specific_semantics_without_execution() {
+        let statevector = StateVectorBackend;
+        let stabilizer = StabilizerBackend;
+
+        let mut measured = circuit(1);
+        measured.num_clbits = 1;
+        measured.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        let statevector_request = ExecutionRequest::new(ExecutionMode::StateVector, 17);
+        assert!(matches!(
+            statevector.validate_request(&measured, statevector_request),
+            Err(SimulationError::UnsupportedOperationForMode {
+                operation: 0,
+                mode: ExecutionMode::StateVector
+            })
+        ));
+        assert!(statevector
+            .validate_request(&measured, ExecutionRequest::new(ExecutionMode::Trajectory, 17))
+            .is_ok());
+        assert!(matches!(
+            statevector.validate_request(
+                &circuit(1),
+                ExecutionRequest::new(
+                    ExecutionMode::Shots {
+                        shots: 1,
+                        output: ShotOutput::Detailed
+                    },
+                    17
+                )
+            ),
+            Err(SimulationError::UnsupportedExecutionMode {
+                mode: ExecutionMode::Shots { .. }
+            })
+        ));
+
+        assert!(matches!(
+            stabilizer.validate_request(&circuit(1), statevector_request),
+            Err(SimulationError::UnsupportedExecutionMode {
+                mode: ExecutionMode::StateVector
+            })
+        ));
+        assert!(stabilizer
+            .validate_request(&measured, ExecutionRequest::new(ExecutionMode::Trajectory, 17))
+            .is_ok());
+        assert!(stabilizer
+            .validate_request(
+                &measured,
+                ExecutionRequest::new(
+                    ExecutionMode::Shots {
+                        shots: 0,
+                        output: ShotOutput::AggregatedCounts
+                    },
+                    17
+                )
+            )
+            .is_ok());
+
+        let mut reset = circuit(1);
+        reset.operations.push(Operation::Reset {
+            qubit: 0,
+            op_id: None,
+        });
+        assert!(matches!(
+            statevector.validate_request(&reset, statevector_request),
+            Err(SimulationError::UnsupportedOperationForMode {
+                operation: 0,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn registry_exposes_side_effect_free_request_preflight() {
+        let registry = BackendRegistry::new();
+        let circuit = circuit(1);
+        let request = ExecutionRequest::new(ExecutionMode::Trajectory, 5);
+        assert!(registry
+            .validate_request(BackendKind::StateVector, &circuit, request)
+            .is_ok());
+        assert!(registry
+            .validate_request(BackendKind::Stabilizer, &circuit, request)
+            .is_ok());
+        assert!(matches!(
+            registry.validate_request(
+                BackendKind::Stabilizer,
+                &circuit,
+                ExecutionRequest::new(ExecutionMode::StateVector, 5)
+            ),
+            Err(SimulationError::UnsupportedExecutionMode { .. })
         ));
     }
 
