@@ -46,6 +46,8 @@ pub enum SimulationError {
     BackendResetUnsupported(usize),
     #[error("execution mode {mode:?} is not supported by this backend")]
     UnsupportedExecutionMode { mode: ExecutionMode },
+    #[error("backend identifier is not registered")]
+    UnknownBackend,
     #[error("operation {operation} is not supported in execution mode {mode:?}")]
     UnsupportedOperationForMode {
         operation: usize,
@@ -1150,26 +1152,85 @@ pub enum BackendKind {
     Stabilizer,
 }
 
-/// A zero-allocation registry of the built-in QSim backends.
-///
-/// This registry deliberately provides explicit lookup only. Automatic
-/// selection belongs to a future planner and must not be inferred from
-/// registration order.
-#[derive(Debug, Default)]
+/// Stable, namespaced identifier for any built-in or externally registered backend.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BackendId(String);
+
+impl BackendId {
+    /// Creates a validated backend identifier such as `cpu.statevector` or
+    /// `vendor.cuda`.
+    pub fn new(value: impl Into<String>) -> Result<Self, BackendRegistryError> {
+        let value = value.into();
+        let valid = !value.is_empty()
+            && value.len() <= 128
+            && value.split('.').count() >= 2
+            && value.split('.').all(|segment| {
+                !segment.is_empty()
+                    && segment
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_')
+            });
+        if !valid {
+            return Err(BackendRegistryError::InvalidId(value));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn builtin(kind: BackendKind) -> Self {
+        let value = match kind {
+            BackendKind::StateVector => "cpu.statevector",
+            BackendKind::Stabilizer => "cpu.stabilizer",
+        };
+        Self(value.to_owned())
+    }
+
+    fn builtin_kind(&self) -> Option<BackendKind> {
+        match self.as_str() {
+            "cpu.statevector" => Some(BackendKind::StateVector),
+            "cpu.stabilizer" => Some(BackendKind::Stabilizer),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for BackendId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum BackendRegistryError {
+    #[error("invalid backend identifier: {0}")]
+    InvalidId(String),
+    #[error("backend identifier is already registered: {0}")]
+    DuplicateId(BackendId),
+}
+
+struct RegisteredBackend {
+    id: BackendId,
+    backend: Box<dyn ExecutionBackend>,
+}
+
+/// Registry containing the built-in CPU backends and explicitly registered
+/// external implementations. Registration order is not a selection policy.
+#[derive(Default)]
 pub struct BackendRegistry {
     state_vector: StateVectorBackend,
     stabilizer: StabilizerBackend,
+    external: Vec<RegisteredBackend>,
 }
 
 impl BackendRegistry {
-    pub const fn new() -> Self {
-        Self {
-            state_vector: StateVectorBackend,
-            stabilizer: StabilizerBackend,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Returns the requested backend.
+    /// Returns the requested built-in backend.
     pub fn get(&self, kind: BackendKind) -> &dyn ExecutionBackend {
         match kind {
             BackendKind::StateVector => &self.state_vector,
@@ -1177,12 +1238,78 @@ impl BackendRegistry {
         }
     }
 
+    /// Resolves a built-in or externally registered backend by stable ID.
+    pub fn get_by_id(&self, id: &BackendId) -> Option<&dyn ExecutionBackend> {
+        if let Some(kind) = id.builtin_kind() {
+            return Some(self.get(kind));
+        }
+        self.external
+            .iter()
+            .find(|registered| registered.id == *id)
+            .map(|registered| registered.backend.as_ref())
+    }
+
+    /// Registers an owned external backend. IDs must be globally unique within
+    /// this registry and use a lowercase namespaced form.
+    pub fn register<B>(
+        &mut self,
+        id: BackendId,
+        backend: B,
+    ) -> Result<(), BackendRegistryError>
+    where
+        B: ExecutionBackend + 'static,
+    {
+        if id.builtin_kind().is_some()
+            || self.external.iter().any(|registered| registered.id == id)
+        {
+            return Err(BackendRegistryError::DuplicateId(id));
+        }
+        self.external.push(RegisteredBackend {
+            id,
+            backend: Box::new(backend),
+        });
+        Ok(())
+    }
+
+    /// Returns stable IDs for all available backends. Built-ins are listed
+    /// first; external registration order is preserved for enumeration only.
+    pub fn ids(&self) -> Vec<BackendId> {
+        let mut ids = vec![
+            BackendId::builtin(BackendKind::StateVector),
+            BackendId::builtin(BackendKind::Stabilizer),
+        ];
+        ids.extend(self.external.iter().map(|registered| registered.id.clone()));
+        ids
+    }
+
     /// Lists built-in backends in a stable order.
     pub const fn available() -> &'static [BackendKind] {
         &[BackendKind::StateVector, BackendKind::Stabilizer]
     }
 
-    /// Checks a complete request without executing it or allocating simulator state.
+    pub fn validate_request_by_id(
+        &self,
+        id: &BackendId,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<(), SimulationError> {
+        self.get_by_id(id)
+            .ok_or(SimulationError::UnknownBackend)?
+            .validate_request(circuit, request)
+    }
+
+    pub fn execute_by_id(
+        &self,
+        id: &BackendId,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<ExecutionOutput, SimulationError> {
+        self.get_by_id(id)
+            .ok_or(SimulationError::UnknownBackend)?
+            .execute(circuit, request)
+    }
+
+    /// Checks a complete request against a built-in backend.
     pub fn validate_request(
         &self,
         kind: BackendKind,
@@ -1192,7 +1319,7 @@ impl BackendRegistry {
         self.get(kind).validate_request(circuit, request)
     }
 
-    /// Executes using an explicitly selected backend.
+    /// Executes using an explicitly selected built-in backend.
     pub fn execute(
         &self,
         kind: BackendKind,
@@ -2125,6 +2252,52 @@ mod tests {
                 ExecutionRequest::new(ExecutionMode::StateVector, 5)
             ),
             Err(SimulationError::UnsupportedExecutionMode { .. })
+        ));
+    }
+
+    #[test]
+    fn registry_registers_and_dispatches_external_backends_by_stable_id() {
+        let mut registry = BackendRegistry::new();
+        let id = BackendId::new("vendor.reference").unwrap();
+        registry.register(id.clone(), StateVectorBackend).unwrap();
+
+        assert!(registry.get_by_id(&id).is_some());
+        assert!(registry.ids().contains(&id));
+
+        let request = ExecutionRequest::new(ExecutionMode::Trajectory, 123);
+        assert!(registry
+            .validate_request_by_id(&id, &circuit(1), request)
+            .is_ok());
+        assert!(matches!(
+            registry.execute_by_id(&id, &circuit(1), request),
+            Ok(ExecutionOutput::Trajectory(_))
+        ));
+        assert!(matches!(
+            registry.register(id.clone(), StateVectorBackend),
+            Err(BackendRegistryError::DuplicateId(_))
+        ));
+    }
+
+    #[test]
+    fn backend_ids_require_lowercase_namespaced_identifiers() {
+        assert!(BackendId::new("vendor.cuda").is_ok());
+        assert!(BackendId::new("cpu.statevector").is_ok());
+        assert!(BackendId::new("CUDA").is_err());
+        assert!(BackendId::new("vendor").is_err());
+        assert!(BackendId::new("vendor..cuda").is_err());
+    }
+
+    #[test]
+    fn unknown_backend_id_is_reported_without_panicking() {
+        let registry = BackendRegistry::new();
+        let unknown = BackendId::new("vendor.missing").unwrap();
+        assert!(matches!(
+            registry.validate_request_by_id(
+                &unknown,
+                &circuit(1),
+                ExecutionRequest::new(ExecutionMode::Trajectory, 0)
+            ),
+            Err(SimulationError::UnknownBackend)
         ));
     }
 
