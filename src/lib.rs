@@ -1554,4 +1554,19 @@ mod tests {
         let result = StabilizerSimulator::run(&input, 7).unwrap();
         assert_eq!(result.classical_bits, vec![true]);
     }
+    #[test]
+    fn backend_trait_matches_stabilizer_entry_points() {
+        let backend = StabilizerBackend;
+        let circuit = Circuit::new(1);
+
+        assert_eq!(
+            backend.capabilities(),
+            StabilizerSimulator::capabilities()
+        );
+        assert_eq!(
+            backend.execute(&circuit, 42).unwrap(),
+            StabilizerSimulator::run(&circuit, 42).unwrap()
+        );
+    }
+
 }
