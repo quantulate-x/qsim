@@ -5,6 +5,6 @@ edition = "2021"
 description = "CPU quantum simulation backends for Quantulate-X"
 
 [dependencies]
-quantulate-x-qci = { git = "https://github.com/quantulate-x/qci", rev = "06f919942d747a76383325080a0ad08300fb6c83", default-features = false }
+quantulate-x-qci = { git = "https://github.com/quantulate-x/qci", rev = "b2e271783bd74fdbdab45001892e1e78ffbc14de", default-features = false }
 num-complex = "0.4"
 thiserror = "2"
