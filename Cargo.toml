@@ -5,5 +5,5 @@ edition = "2021"
 description = "CPU quantum simulation backends for Quantulatex"
 
 [dependencies]
-quantulatex-qci = { git = "https://github.com/quantulatex/qci", rev = "4a0c9f6d1eced2a2f449092a3687b9f71c3912c5" }
+quantulatex-qci = { git = "https://github.com/quantulatex/qci", rev = "4a0c9f6d1eced2a2f449092a3687b9f71c3912c5", default-features = false }
 thiserror = "2"
