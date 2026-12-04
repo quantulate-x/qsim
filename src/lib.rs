@@ -1567,6 +1567,46 @@ mod tests {
         assert_eq!(result.classical_bits, vec![true]);
     }
     #[test]
+    fn backend_capabilities_validate_independently_of_execution_backend() {
+        let mut capabilities = StabilizerSimulator::capabilities();
+        capabilities.supported_gates = vec![Gate::I, Gate::X];
+        capabilities.max_gate_arity = 1;
+        capabilities.supports_controls = false;
+        capabilities.supports_measurement = false;
+        capabilities.supports_reset = false;
+        capabilities.supported_features.clear();
+
+        let mut unsupported_gate = circuit(1);
+        push_gate(&mut unsupported_gate, Gate::H, vec![0]);
+        assert!(matches!(
+            capabilities.validate_circuit(&unsupported_gate),
+            Err(SimulationError::BackendUnsupportedGate {
+                operation: 0,
+                gate: Gate::H
+            })
+        ));
+
+        let mut controlled = circuit(2);
+        push_controlled(&mut controlled, Gate::X, 1, 0, true);
+        assert!(matches!(
+            capabilities.validate_circuit(&controlled),
+            Err(SimulationError::BackendControlsUnsupported(0))
+        ));
+
+        let mut measurement = circuit(1);
+        measurement.num_clbits = 1;
+        measurement.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        assert!(matches!(
+            capabilities.validate_circuit(&measurement),
+            Err(SimulationError::BackendMeasurementUnsupported(0))
+        ));
+    }
+
+    #[test]
     fn backend_trait_matches_stabilizer_entry_points() {
         let backend = StabilizerBackend;
         let circuit = Circuit::new(1);
