@@ -67,6 +67,12 @@ seed is ignored only by the deterministic state-vector mode. The trait does
 not prescribe a shared state representation, scheduler, or device memory
 model.
 
+`BackendRegistry` provides explicit, allocation-free lookup and dispatch for
+the built-in backends via `BackendKind::StateVector` and
+`BackendKind::Stabilizer`. It does not choose a backend automatically or
+infer preference from registry order; that responsibility is reserved for a
+future planner.
+
 `backend.validate(&circuit)` runs reusable structural and capability preflight
 through the selected `ExecutionBackend`; the underlying
 `BackendCapabilities::validate_circuit(&circuit)` remains independently
