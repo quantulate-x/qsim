@@ -1630,6 +1630,60 @@ mod tests {
             })
         ));
 
+        let mut arity_limited = StabilizerSimulator::capabilities();
+        arity_limited.max_gate_arity = 1;
+        let mut two_qubit_gate = circuit(2);
+        push_gate(&mut two_qubit_gate, Gate::Cz, vec![0, 1]);
+        assert!(matches!(
+            arity_limited.validate_circuit(&two_qubit_gate),
+            Err(SimulationError::BackendGateArityExceeded {
+                operation: 0,
+                maximum: 1,
+                actual: 2
+            })
+        ));
+
+        let mut controlled_gate_limited = StabilizerSimulator::capabilities();
+        controlled_gate_limited.supported_controlled_gates.clear();
+        assert!(matches!(
+            controlled_gate_limited.validate_circuit(&controlled),
+            Err(SimulationError::UnsupportedControlledGate {
+                operation: 0,
+                gate: Gate::X
+            })
+        ));
+
+        let mut negative_control_limited = StabilizerSimulator::capabilities();
+        negative_control_limited.supports_negative_controls = false;
+        let mut negative_control = circuit(2);
+        push_controlled(&mut negative_control, Gate::X, 1, 0, false);
+        assert!(matches!(
+            negative_control_limited.validate_circuit(&negative_control),
+            Err(SimulationError::BackendNegativeControlsUnsupported(0))
+        ));
+
+        let mut reset_limited = StabilizerSimulator::capabilities();
+        reset_limited.supports_reset = false;
+        let mut reset = circuit(1);
+        reset.operations.push(Operation::Reset {
+            qubit: 0,
+            op_id: None,
+        });
+        assert!(matches!(
+            reset_limited.validate_circuit(&reset),
+            Err(SimulationError::BackendResetUnsupported(0))
+        ));
+
+        let mut feature_limited = StabilizerSimulator::capabilities();
+        feature_limited.supported_features.clear();
+        let mut required_feature = circuit(1);
+        required_feature.required_features.push("dynamic.measurement".to_owned());
+        assert!(matches!(
+            feature_limited.validate_circuit(&required_feature),
+            Err(SimulationError::UnsupportedRequiredFeature(feature))
+                if feature == "dynamic.measurement"
+        ));
+
         let mut measurement = circuit(1);
         measurement.num_clbits = 1;
         measurement.operations.push(Operation::Measure {
