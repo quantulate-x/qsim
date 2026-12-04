@@ -12,6 +12,26 @@ QSim owns the reference execution APIs that were previously part of QCI:
 
 These are correctness-oriented dense reference implementations with exponential state-vector memory requirements. They are intended for small circuits and differential testing, not as the large-circuit performance backend.
 
+## Backend interface
+
+Concrete execution backends implement `ExecutionBackend`, which exposes
+backend capability discovery and execution while keeping backend-specific
+output and error types. The initial implementation is `StabilizerBackend`:
+
+```rust
+use quantulate_x_qci::Circuit;
+use quantulate_x_qsim::{ExecutionBackend, StabilizerBackend};
+
+let backend = StabilizerBackend;
+let capabilities = backend.capabilities();
+let result = backend.execute(&Circuit::new(2), 42)?;
+```
+
+The existing `StabilizerSimulator` API remains available for direct use,
+including its multi-shot and aggregated-count entry points. The trait is
+intentionally a minimal execution boundary; it does not prescribe a shared
+state representation, scheduler, device memory model, or result format.
+
 ## Initial stabilizer backend
 
 The first backend is a pure-Rust stabilizer-state simulator using signed Pauli generators. It stores an $n$-generator tableau with $O(n^2)$ bits rather than allocating a $2^n$ state vector. Each generator's X and Z vectors are packed into `u64` words, so bitwise row multiplication and commutation-parity calculations operate a machine word at a time. Tests cover widths on both sides of 64-bit boundaries.
