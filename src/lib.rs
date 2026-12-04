@@ -1,6 +1,7 @@
-use quantulatex_qci::{
-    BackendCapabilities, Circuit, Gate, GateOperation, Operation, ValidationError,
-};
+use quantulatex_qci::{Circuit, Gate, GateOperation, Operation, ValidationError};
+
+mod reference;
+pub use reference::{run_statevector, run_trajectory, ExecutionError, TrajectoryResult};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -18,6 +19,32 @@ pub enum SimulationError {
     AllocationFailed(usize),
     #[error("invalid stabilizer tableau encountered")]
     InvalidTableau,
+    #[error("required QCI feature is not supported by this backend: {0}")]
+    UnsupportedRequiredFeature(String),
+    #[error("operation {operation}: gate {gate:?} is not supported by this backend")]
+    BackendUnsupportedGate { operation: usize, gate: Gate },
+    #[error("operation {operation}: gate arity {actual} exceeds backend maximum {maximum}")]
+    BackendGateArityExceeded { operation: usize, maximum: usize, actual: usize },
+    #[error("operation {0}: backend does not support controls")]
+    BackendControlsUnsupported(usize),
+    #[error("operation {0}: backend does not support negative controls")]
+    BackendNegativeControlsUnsupported(usize),
+    #[error("operation {0}: backend does not support measurement")]
+    BackendMeasurementUnsupported(usize),
+    #[error("operation {0}: backend does not support reset")]
+    BackendResetUnsupported(usize),
+}
+
+/// Declares the execution features supported by a QSim backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendCapabilities {
+    pub supported_gates: Vec<Gate>,
+    pub max_gate_arity: usize,
+    pub supports_controls: bool,
+    pub supports_negative_controls: bool,
+    pub supports_measurement: bool,
+    pub supports_reset: bool,
+    pub supported_features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,24 +442,59 @@ impl StabilizerSimulator {
     }
 
     fn validate_circuit(circuit: &Circuit) -> Result<(), SimulationError> {
-        circuit.validate_for_backend(&Self::capabilities())?;
-        // Reject unsupported control forms before allocating state or applying
-        // any operation, so preflight failure cannot leave a partial run.
+        circuit.validate()?;
+        let capabilities = Self::capabilities();
+        for feature in &circuit.required_features {
+            if !capabilities.supported_features.iter().any(|supported| supported == feature) {
+                return Err(SimulationError::UnsupportedRequiredFeature(feature.clone()));
+            }
+        }
         for (operation_index, operation) in circuit.operations.iter().enumerate() {
-            if let Operation::Gate(gate) = operation {
-                if gate.controls.len() > 1 {
-                    return Err(SimulationError::UnsupportedControlCount {
-                        operation: operation_index,
-                    });
+            match operation {
+                Operation::Gate(gate) => {
+                    if !capabilities.supported_gates.contains(&gate.gate) {
+                        return Err(SimulationError::BackendUnsupportedGate {
+                            operation: operation_index,
+                            gate: gate.gate,
+                        });
+                    }
+                    let arity = gate.gate.arity();
+                    if arity > capabilities.max_gate_arity {
+                        return Err(SimulationError::BackendGateArityExceeded {
+                            operation: operation_index,
+                            maximum: capabilities.max_gate_arity,
+                            actual: arity,
+                        });
+                    }
+                    if !gate.controls.is_empty() && !capabilities.supports_controls {
+                        return Err(SimulationError::BackendControlsUnsupported(operation_index));
+                    }
+                    if gate.controls.iter().any(|control| !control.value)
+                        && !capabilities.supports_negative_controls
+                    {
+                        return Err(SimulationError::BackendNegativeControlsUnsupported(operation_index));
+                    }
+                    if gate.controls.len() > 1 {
+                        return Err(SimulationError::UnsupportedControlCount {
+                            operation: operation_index,
+                        });
+                    }
+                    if !gate.controls.is_empty()
+                        && !matches!(gate.gate, Gate::I | Gate::X | Gate::Y | Gate::Z)
+                    {
+                        return Err(SimulationError::UnsupportedControlledGate {
+                            operation: operation_index,
+                            gate: gate.gate,
+                        });
+                    }
                 }
-                if !gate.controls.is_empty()
-                    && !matches!(gate.gate, Gate::I | Gate::X | Gate::Y | Gate::Z)
-                {
-                    return Err(SimulationError::UnsupportedControlledGate {
-                        operation: operation_index,
-                        gate: gate.gate,
-                    });
+                Operation::Measure { .. } if !capabilities.supports_measurement => {
+                    return Err(SimulationError::BackendMeasurementUnsupported(operation_index));
                 }
+                Operation::Reset { .. } if !capabilities.supports_reset => {
+                    return Err(SimulationError::BackendResetUnsupported(operation_index));
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -790,7 +852,7 @@ impl StabilizerSimulator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quantulatex_qci::{run_statevector, Control};
+    use quantulatex_qci::Control;
 
     fn circuit(num_qubits: u32) -> Circuit {
         Circuit::new(num_qubits)
