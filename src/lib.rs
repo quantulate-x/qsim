@@ -1019,9 +1019,6 @@ pub struct StateVectorBackend;
 pub struct StabilizerBackend;
 
 impl ExecutionBackend for StabilizerBackend {
-    type Output = SimulationResult;
-    type Error = SimulationError;
-
     fn capabilities(&self) -> &BackendCapabilities {
         stabilizer_capabilities()
     }
@@ -1056,9 +1053,6 @@ impl ExecutionBackend for StabilizerBackend {
 }
 
 impl ExecutionBackend for StateVectorBackend {
-    type Output = Vec<num_complex::Complex64>;
-    type Error = ExecutionError;
-
     fn capabilities(&self) -> &BackendCapabilities {
         statevector_capabilities()
     }
