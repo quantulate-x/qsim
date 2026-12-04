@@ -3,6 +3,7 @@ use quantulate_x_qci::{Circuit, Gate, GateOperation, Operation, ValidationError}
 mod reference;
 pub use reference::{run_statevector, run_trajectory, ExecutionError, TrajectoryResult};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -23,6 +24,12 @@ pub enum SimulationError {
     UnsupportedRequiredFeature(String),
     #[error("operation {operation}: gate {gate:?} is not supported by this backend")]
     BackendUnsupportedGate { operation: usize, gate: Gate },
+    #[error("operation {operation}: control count {actual} exceeds backend maximum {maximum}")]
+    BackendControlCountExceeded {
+        operation: usize,
+        maximum: usize,
+        actual: usize,
+    },
     #[error("operation {operation}: gate arity {actual} exceeds backend maximum {maximum}")]
     BackendGateArityExceeded {
         operation: usize,
@@ -94,8 +101,10 @@ impl BackendCapabilities {
                         return Err(SimulationError::BackendControlsUnsupported(operation_index));
                     }
                     if gate.controls.len() > self.max_control_count {
-                        return Err(SimulationError::UnsupportedControlCount {
+                        return Err(SimulationError::BackendControlCountExceeded {
                             operation: operation_index,
+                            maximum: self.max_control_count,
+                            actual: gate.controls.len(),
                         });
                     }
                     if !gate.controls.is_empty()
@@ -373,6 +382,34 @@ impl MeasurementWorkspace {
     }
 }
 
+static STABILIZER_CAPABILITIES: LazyLock<BackendCapabilities> = LazyLock::new(|| {
+    BackendCapabilities {
+        supported_gates: vec![
+            Gate::I,
+            Gate::X,
+            Gate::Y,
+            Gate::Z,
+            Gate::H,
+            Gate::S,
+            Gate::Sdg,
+            Gate::Cz,
+            Gate::Swap,
+        ],
+        max_gate_arity: 2,
+        supports_controls: true,
+        max_control_count: 1,
+        supported_controlled_gates: vec![Gate::I, Gate::X, Gate::Y, Gate::Z],
+        supports_negative_controls: true,
+        supports_measurement: true,
+        supports_reset: true,
+        supported_features: vec!["dynamic.measurement".to_owned(), "dynamic.reset".to_owned()],
+    }
+});
+
+fn stabilizer_capabilities() -> &'static BackendCapabilities {
+    &STABILIZER_CAPABILITIES
+}
+
 /// CPU stabilizer-state simulator using n signed Pauli generators.
 ///
 /// Storage is O(n²) bits for the generator tableau; it does not allocate a
@@ -421,29 +458,10 @@ impl StabilizerSimulator {
         self.num_qubits
     }
 
-    /// Returns the backend's declared QCI capabilities.
+    /// Returns an owned copy of the backend's declared QCI capabilities.
+    /// Prefer `StabilizerBackend::capabilities()` for allocation-free discovery.
     pub fn capabilities() -> BackendCapabilities {
-        BackendCapabilities {
-            supported_gates: vec![
-                Gate::I,
-                Gate::X,
-                Gate::Y,
-                Gate::Z,
-                Gate::H,
-                Gate::S,
-                Gate::Sdg,
-                Gate::Cz,
-                Gate::Swap,
-            ],
-            max_gate_arity: 2,
-            supports_controls: true,
-            max_control_count: 1,
-            supported_controlled_gates: vec![Gate::I, Gate::X, Gate::Y, Gate::Z],
-            supports_negative_controls: true,
-            supports_measurement: true,
-            supports_reset: true,
-            supported_features: vec!["dynamic.measurement".to_owned(), "dynamic.reset".to_owned()],
-        }
+        stabilizer_capabilities().clone()
     }
 
     /// Executes a QCI circuit from |0...0>, returning classical results and
@@ -527,7 +545,7 @@ impl StabilizerSimulator {
     }
 
     fn validate_circuit(circuit: &Circuit) -> Result<(), SimulationError> {
-        Self::capabilities().validate_circuit(circuit)
+        stabilizer_capabilities().validate_circuit(circuit)
     }
 
     /// Executes one shot while retaining only the final classical register.
@@ -887,7 +905,13 @@ pub trait ExecutionBackend {
     type Output;
     type Error;
 
-    fn capabilities(&self) -> BackendCapabilities;
+    /// Returns a borrowed capability declaration without requiring a clone.
+    fn capabilities(&self) -> &BackendCapabilities;
+
+    /// Checks structural validity and backend compatibility before execution.
+    fn validate(&self, circuit: &Circuit) -> Result<(), SimulationError> {
+        self.capabilities().validate_circuit(circuit)
+    }
 
     fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error>;
 }
@@ -900,8 +924,8 @@ impl ExecutionBackend for StabilizerBackend {
     type Output = SimulationResult;
     type Error = SimulationError;
 
-    fn capabilities(&self) -> BackendCapabilities {
-        StabilizerSimulator::capabilities()
+    fn capabilities(&self) -> &BackendCapabilities {
+        stabilizer_capabilities()
     }
 
     fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error> {
@@ -1614,7 +1638,7 @@ mod tests {
         let backend = StabilizerBackend;
         let circuit = Circuit::new(1);
 
-        assert_eq!(backend.capabilities(), StabilizerSimulator::capabilities());
+        assert_eq!(backend.capabilities(), &StabilizerSimulator::capabilities());
         assert_eq!(
             backend.execute(&circuit, 42).unwrap(),
             StabilizerSimulator::run(&circuit, 42).unwrap()
