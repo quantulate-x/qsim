@@ -1862,7 +1862,7 @@ mod tests {
             ExecutionOutput::StateVector(run_statevector(&circuit).unwrap())
         );
 
-        let mut measured = circuit;
+        let mut measured = circuit.clone();
         measured.num_clbits = 1;
         measured.operations.push(Operation::Measure {
             qubit: 0,
