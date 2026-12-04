@@ -861,6 +861,39 @@ impl StabilizerSimulator {
     }
 }
 
+/// Common entry point for concrete QSim execution backends.
+///
+/// Backend-specific output and error types remain associated with each
+/// implementation instead of forcing unlike simulation modes into one result.
+pub trait ExecutionBackend {
+    type Output;
+    type Error;
+
+    fn capabilities(&self) -> BackendCapabilities;
+
+    fn execute(&self, circuit: &Circuit, seed: u64)
+        -> Result<Self::Output, Self::Error>;
+}
+
+/// The packed-tableau CPU stabilizer backend.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StabilizerBackend;
+
+impl ExecutionBackend for StabilizerBackend {
+    type Output = SimulationResult;
+    type Error = SimulationError;
+
+    fn capabilities(&self) -> BackendCapabilities {
+        StabilizerSimulator::capabilities()
+    }
+
+    fn execute(&self, circuit: &Circuit, seed: u64)
+        -> Result<Self::Output, Self::Error>
+    {
+        StabilizerSimulator::run(circuit, seed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
