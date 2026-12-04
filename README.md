@@ -15,8 +15,11 @@ These are correctness-oriented dense reference implementations with exponential 
 ## Backend interface
 
 Concrete execution backends implement `ExecutionBackend`, which exposes
-backend capability discovery and execution while keeping backend-specific
-output and error types. The initial implementation is `StabilizerBackend`:
+borrowed backend capability discovery, reusable preflight validation, and
+execution while keeping backend-specific output and error types. Capability
+declarations are cached for the built-in stabilizer backend, so discovery does
+not allocate or clone the gate and feature lists. The initial implementation
+is `StabilizerBackend`:
 
 ```rust
 use quantulate_x_qci::Circuit;
@@ -32,11 +35,14 @@ including its multi-shot and aggregated-count entry points. The trait is
 intentionally a minimal execution boundary; it does not prescribe a shared
 state representation, scheduler, device memory model, or result format.
 
-`BackendCapabilities::validate_circuit(&circuit)` performs reusable structural
-and capability preflight independently of a concrete backend. Capability
-declarations include supported gates, maximum gate arity and control count,
-controlled-gate support, negative controls, measurement, reset, and required
-features. A backend can run this check before allocating execution state.
+`backend.validate(&circuit)` runs reusable structural and capability preflight
+through the selected `ExecutionBackend`; the underlying
+`BackendCapabilities::validate_circuit(&circuit)` remains independently
+reusable. Capability declarations include supported gates, maximum gate arity
+and control count, controlled-gate support, negative controls, measurement,
+reset, and required features. A backend can run this check before allocating
+execution state. Control-count limits are expressed as data in the capability
+declaration rather than being hard-coded into the generic preflight path.
 
 ## Initial stabilizer backend
 
