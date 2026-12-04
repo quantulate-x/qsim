@@ -2000,9 +2000,10 @@ mod tests {
                 &measured,
                 ExecutionRequest::new(ExecutionMode::StateVector, 0)
             ),
-            Err(SimulationError::ReferenceExecution(
-                ExecutionError::UnsupportedOperation(0)
-            ))
+            Err(SimulationError::UnsupportedOperationForMode {
+                operation: 0,
+                mode: ExecutionMode::StateVector
+            })
         ));
         assert!(matches!(
             backend.execute(
