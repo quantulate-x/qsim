@@ -68,13 +68,17 @@ not prescribe a shared state representation, scheduler, or device memory
 model.
 
 `BackendRegistry` provides explicit, allocation-free lookup and dispatch for
-the built-in backends via `BackendKind::StateVector` and
-`BackendKind::Stabilizer`. It does not choose a backend automatically or
-infer preference from registry order; automatic selection is owned by the separate QPlanner repository. The object-safe
-`ExecutionBackend::validate_request` method and
-`BackendRegistry::validate_request` perform side-effect-free request-level
-preflight, including execution-mode-specific constraints, without executing
-the circuit or allocating simulator state. QSim does not depend on QPlanner.
+the built-in `cpu.statevector` and `cpu.stabilizer` IDs. It can also own
+external implementations registered under validated namespaced `BackendId`
+values (for example, `vendor.cuda`). External implementations use the same
+`ExecutionBackend` trait and request-preflight contract. Registration order
+is enumeration only, never a selection policy.
+
+`ExecutionBackend::validate_request`, `BackendRegistry::validate_request`,
+and `BackendRegistry::validate_request_by_id` perform side-effect-free
+request-level preflight, including execution-mode-specific constraints,
+without executing the circuit or allocating simulator state. Automatic
+selection is owned by QPlanner; QSim does not depend on QPlanner.
 
 `backend.validate(&circuit)` runs reusable structural and capability preflight
 through the selected `ExecutionBackend`; the underlying
