@@ -1166,9 +1166,12 @@ impl BackendId {
             && value.split('.').count() >= 2
             && value.split('.').all(|segment| {
                 !segment.is_empty()
-                    && segment
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_')
+                    && segment.bytes().all(|byte| {
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || byte == b'-'
+                            || byte == b'_'
+                    })
             });
         if !valid {
             return Err(BackendRegistryError::InvalidId(value));
@@ -1257,16 +1260,11 @@ impl BackendRegistry {
 
     /// Registers an owned external backend. IDs must be globally unique within
     /// this registry and use a lowercase namespaced form.
-    pub fn register<B>(
-        &mut self,
-        id: BackendId,
-        backend: B,
-    ) -> Result<(), BackendRegistryError>
+    pub fn register<B>(&mut self, id: BackendId, backend: B) -> Result<(), BackendRegistryError>
     where
         B: ExecutionBackend + 'static,
     {
-        if id.builtin_kind().is_some()
-            || self.external.iter().any(|registered| registered.id == id)
+        if id.builtin_kind().is_some() || self.external.iter().any(|registered| registered.id == id)
         {
             return Err(BackendRegistryError::DuplicateId(id));
         }
