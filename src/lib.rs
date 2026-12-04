@@ -24,7 +24,11 @@ pub enum SimulationError {
     #[error("operation {operation}: gate {gate:?} is not supported by this backend")]
     BackendUnsupportedGate { operation: usize, gate: Gate },
     #[error("operation {operation}: gate arity {actual} exceeds backend maximum {maximum}")]
-    BackendGateArityExceeded { operation: usize, maximum: usize, actual: usize },
+    BackendGateArityExceeded {
+        operation: usize,
+        maximum: usize,
+        actual: usize,
+    },
     #[error("operation {0}: backend does not support controls")]
     BackendControlsUnsupported(usize),
     #[error("operation {0}: backend does not support negative controls")]
@@ -445,7 +449,11 @@ impl StabilizerSimulator {
         circuit.validate()?;
         let capabilities = Self::capabilities();
         for feature in &circuit.required_features {
-            if !capabilities.supported_features.iter().any(|supported| supported == feature) {
+            if !capabilities
+                .supported_features
+                .iter()
+                .any(|supported| supported == feature)
+            {
                 return Err(SimulationError::UnsupportedRequiredFeature(feature.clone()));
             }
         }
@@ -472,7 +480,9 @@ impl StabilizerSimulator {
                     if gate.controls.iter().any(|control| !control.value)
                         && !capabilities.supports_negative_controls
                     {
-                        return Err(SimulationError::BackendNegativeControlsUnsupported(operation_index));
+                        return Err(SimulationError::BackendNegativeControlsUnsupported(
+                            operation_index,
+                        ));
                     }
                     if gate.controls.len() > 1 {
                         return Err(SimulationError::UnsupportedControlCount {
@@ -489,7 +499,9 @@ impl StabilizerSimulator {
                     }
                 }
                 Operation::Measure { .. } if !capabilities.supports_measurement => {
-                    return Err(SimulationError::BackendMeasurementUnsupported(operation_index));
+                    return Err(SimulationError::BackendMeasurementUnsupported(
+                        operation_index,
+                    ));
                 }
                 Operation::Reset { .. } if !capabilities.supports_reset => {
                     return Err(SimulationError::BackendResetUnsupported(operation_index));
