@@ -1,14 +1,18 @@
+use crate::MeasurementResult;
 use num_complex::Complex64;
 use quantulatex_qci::{Circuit, Control, Gate, GateOperation, Operation, ValidationError};
-use crate::MeasurementResult;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ExecutionError {
-    #[error("cannot allocate state vector for {0} qubits")] TooManyQubits(u32),
-    #[error("state-vector allocation failed: {0}")] AllocationFailed(String),
-    #[error("invalid circuit: {0}")] InvalidCircuit(#[from] ValidationError),
-    #[error("operation {0}: measurement/reset is not supported by the state-vector runner")] UnsupportedOperation(usize),
+    #[error("cannot allocate state vector for {0} qubits")]
+    TooManyQubits(u32),
+    #[error("state-vector allocation failed: {0}")]
+    AllocationFailed(String),
+    #[error("invalid circuit: {0}")]
+    InvalidCircuit(#[from] ValidationError),
+    #[error("operation {0}: measurement/reset is not supported by the state-vector runner")]
+    UnsupportedOperation(usize),
     #[error("unsupported required QCI feature: {0}")]
     UnsupportedRequiredFeature(String),
     #[error("invalid quantum state encountered during trajectory execution")]
@@ -22,10 +26,14 @@ pub struct TrajectoryResult {
     pub measurements: Vec<MeasurementResult>,
 }
 
-struct SplitMix64 { state: u64 }
+struct SplitMix64 {
+    state: u64,
+}
 
 impl SplitMix64 {
-    fn new(seed: u64) -> Self { Self { state: seed } }
+    fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
     fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E3779B97F4A7C15);
         let mut z = self.state;
@@ -37,7 +45,6 @@ impl SplitMix64 {
         ((self.next_u64() >> 11) as f64) * (1.0 / 9007199254740992.0)
     }
 }
-
 
 fn validate_required_features(circuit: &Circuit, supported: &[&str]) -> Result<(), ExecutionError> {
     for feature in &circuit.required_features {
@@ -56,16 +63,19 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
     if circuit.num_qubits >= usize::BITS {
         return Err(ExecutionError::TooManyQubits(circuit.num_qubits));
     }
-    let dimension = 1usize.checked_shl(circuit.num_qubits)
+    let dimension = 1usize
+        .checked_shl(circuit.num_qubits)
         .ok_or(ExecutionError::TooManyQubits(circuit.num_qubits))?;
     let mut state = Vec::new();
-    state.try_reserve_exact(dimension)
+    state
+        .try_reserve_exact(dimension)
         .map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
     state.resize(dimension, Complex64::new(0.0, 0.0));
     state[0] = Complex64::new(1.0, 0.0);
 
     let mut classical_bits = Vec::new();
-    classical_bits.try_reserve_exact(circuit.num_clbits as usize)
+    classical_bits
+        .try_reserve_exact(circuit.num_clbits as usize)
         .map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
     classical_bits.resize(circuit.num_clbits as usize, false);
 
@@ -79,7 +89,10 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
                 let value = sample_and_collapse(&mut state, *qubit, &mut rng)?;
                 classical_bits[*target as usize] = value;
                 measurements.push(MeasurementResult {
-                    operation_index, qubit: *qubit, target: *target, value,
+                    operation_index,
+                    qubit: *qubit,
+                    target: *target,
+                    value,
                 });
             }
             Operation::Reset { qubit, .. } => {
@@ -89,7 +102,11 @@ pub fn run_trajectory(circuit: &Circuit, seed: u64) -> Result<TrajectoryResult, 
             }
         }
     }
-    Ok(TrajectoryResult { state, classical_bits, measurements })
+    Ok(TrajectoryResult {
+        state,
+        classical_bits,
+        measurements,
+    })
 }
 
 fn sample_and_collapse(
@@ -99,15 +116,25 @@ fn sample_and_collapse(
 ) -> Result<bool, ExecutionError> {
     let mask = 1usize << qubit;
     let total: f64 = state.iter().map(|a| a.norm_sqr()).sum();
-    if !total.is_finite() || total <= 0.0 { return Err(ExecutionError::InvalidState); }
-    let one: f64 = state.iter().enumerate()
+    if !total.is_finite() || total <= 0.0 {
+        return Err(ExecutionError::InvalidState);
+    }
+    let one: f64 = state
+        .iter()
+        .enumerate()
         .filter(|(index, _)| index & mask != 0)
         .map(|(_, amplitude)| amplitude.norm_sqr())
         .sum();
     let probability_one = (one / total).clamp(0.0, 1.0);
     let outcome = rng.next_f64() < probability_one;
-    let branch_probability = if outcome { probability_one } else { 1.0 - probability_one };
-    if branch_probability <= 0.0 { return Err(ExecutionError::InvalidState); }
+    let branch_probability = if outcome {
+        probability_one
+    } else {
+        1.0 - probability_one
+    };
+    if branch_probability <= 0.0 {
+        return Err(ExecutionError::InvalidState);
+    }
     let normalization = (total * branch_probability).sqrt();
     for (index, amplitude) in state.iter_mut().enumerate() {
         if ((index & mask) != 0) == outcome {
@@ -123,29 +150,42 @@ fn sample_and_collapse(
 pub fn run_statevector(circuit: &Circuit) -> Result<Vec<Complex64>, ExecutionError> {
     circuit.validate().map_err(ExecutionError::InvalidCircuit)?;
     validate_required_features(circuit, &[])?;
-    if circuit.num_qubits >= usize::BITS { return Err(ExecutionError::TooManyQubits(circuit.num_qubits)); }
-    if let Some((index, _)) = circuit.operations.iter().enumerate().find(|(_, op)| {
-        matches!(op, Operation::Measure { .. } | Operation::Reset { .. })
-    }) {
+    if circuit.num_qubits >= usize::BITS {
+        return Err(ExecutionError::TooManyQubits(circuit.num_qubits));
+    }
+    if let Some((index, _)) = circuit
+        .operations
+        .iter()
+        .enumerate()
+        .find(|(_, op)| matches!(op, Operation::Measure { .. } | Operation::Reset { .. }))
+    {
         return Err(ExecutionError::UnsupportedOperation(index));
     }
-    let size = 1usize.checked_shl(circuit.num_qubits).ok_or(ExecutionError::TooManyQubits(circuit.num_qubits))?;
+    let size = 1usize
+        .checked_shl(circuit.num_qubits)
+        .ok_or(ExecutionError::TooManyQubits(circuit.num_qubits))?;
     let mut state = Vec::new();
-    state.try_reserve_exact(size).map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
+    state
+        .try_reserve_exact(size)
+        .map_err(|e| ExecutionError::AllocationFailed(e.to_string()))?;
     state.resize(size, Complex64::new(0.0, 0.0));
     state[0] = Complex64::new(1.0, 0.0);
     for (index, op) in circuit.operations.iter().enumerate() {
         match op {
             Operation::Gate(g) => apply_gate(&mut state, g),
-            Operation::Barrier { .. } => {},
-            Operation::Measure { .. } | Operation::Reset { .. } => return Err(ExecutionError::UnsupportedOperation(index)),
+            Operation::Barrier { .. } => {}
+            Operation::Measure { .. } | Operation::Reset { .. } => {
+                return Err(ExecutionError::UnsupportedOperation(index))
+            }
         }
     }
     Ok(state)
 }
 
 fn controls_match(index: usize, controls: &[Control]) -> bool {
-    controls.iter().all(|c| (((index >> c.qubit) & 1) != 0) == c.value)
+    controls
+        .iter()
+        .all(|c| (((index >> c.qubit) & 1) != 0) == c.value)
 }
 
 fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
@@ -154,7 +194,9 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
         Gate::Cz => {
             let b = op.targets[1] as usize;
             for (i, amplitude) in state.iter_mut().enumerate() {
-                if ((i >> a) & 1) == 1 && ((i >> b) & 1) == 1 && controls_match(i, &op.controls) { *amplitude = -*amplitude; }
+                if ((i >> a) & 1) == 1 && ((i >> b) & 1) == 1 && controls_match(i, &op.controls) {
+                    *amplitude = -*amplitude;
+                }
             }
         }
         Gate::Swap => {
@@ -170,8 +212,10 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
             let mask = 1usize << a;
             for base in 0..state.len() {
                 if base & mask == 0 && controls_match(base, &op.controls) {
-                    let i0 = base; let i1 = base | mask;
-                    let v0 = state[i0]; let v1 = state[i1];
+                    let i0 = base;
+                    let i1 = base | mask;
+                    let v0 = state[i0];
+                    let v1 = state[i1];
                     state[i0] = m[0][0] * v0 + m[0][1] * v1;
                     state[i1] = m[1][0] * v0 + m[1][1] * v1;
                 }
@@ -181,22 +225,51 @@ fn apply_gate(state: &mut [Complex64], op: &GateOperation) {
 }
 
 fn matrix(g: Gate, theta: f64) -> [[Complex64; 2]; 2] {
-    let z = Complex64::new(0.0, 0.0); let o = Complex64::new(1.0, 0.0);
-    let i = Complex64::new(0.0, 1.0); let mi = -i;
+    let z = Complex64::new(0.0, 0.0);
+    let o = Complex64::new(1.0, 0.0);
+    let i = Complex64::new(0.0, 1.0);
+    let mi = -i;
     match g {
-        Gate::I => [[o,z],[z,o]], Gate::X => [[z,o],[o,z]], Gate::Y => [[z,mi],[i,z]],
-        Gate::Z => [[o,z],[z,-o]],
-        Gate::H => { let h = Complex64::new(std::f64::consts::FRAC_1_SQRT_2,0.0); [[h,h],[h,-h]] },
-        Gate::S => [[o,z],[z,i]], Gate::Sdg => [[o,z],[z,-i]],
-        Gate::T => [[o,z],[z,Complex64::from_polar(1.0,std::f64::consts::FRAC_PI_4)]],
-        Gate::Tdg => [[o,z],[z,Complex64::from_polar(1.0,-std::f64::consts::FRAC_PI_4)]],
-        Gate::Rx => { let c=(theta/2.0).cos(); let s=(theta/2.0).sin(); let a=Complex64::new(c,0.0); let b=Complex64::new(0.0,-s); [[a,b],[b,a]] },
-        Gate::Ry => { let c=(theta/2.0).cos(); let s=(theta/2.0).sin(); [[Complex64::new(c,0.0),Complex64::new(-s,0.0)],[Complex64::new(s,0.0),Complex64::new(c,0.0)]] },
-        Gate::Rz => [[Complex64::from_polar(1.0,-theta/2.0),z],[z,Complex64::from_polar(1.0,theta/2.0)]],
+        Gate::I => [[o, z], [z, o]],
+        Gate::X => [[z, o], [o, z]],
+        Gate::Y => [[z, mi], [i, z]],
+        Gate::Z => [[o, z], [z, -o]],
+        Gate::H => {
+            let h = Complex64::new(std::f64::consts::FRAC_1_SQRT_2, 0.0);
+            [[h, h], [h, -h]]
+        }
+        Gate::S => [[o, z], [z, i]],
+        Gate::Sdg => [[o, z], [z, -i]],
+        Gate::T => [
+            [o, z],
+            [z, Complex64::from_polar(1.0, std::f64::consts::FRAC_PI_4)],
+        ],
+        Gate::Tdg => [
+            [o, z],
+            [z, Complex64::from_polar(1.0, -std::f64::consts::FRAC_PI_4)],
+        ],
+        Gate::Rx => {
+            let c = (theta / 2.0).cos();
+            let s = (theta / 2.0).sin();
+            let a = Complex64::new(c, 0.0);
+            let b = Complex64::new(0.0, -s);
+            [[a, b], [b, a]]
+        }
+        Gate::Ry => {
+            let c = (theta / 2.0).cos();
+            let s = (theta / 2.0).sin();
+            [
+                [Complex64::new(c, 0.0), Complex64::new(-s, 0.0)],
+                [Complex64::new(s, 0.0), Complex64::new(c, 0.0)],
+            ]
+        }
+        Gate::Rz => [
+            [Complex64::from_polar(1.0, -theta / 2.0), z],
+            [z, Complex64::from_polar(1.0, theta / 2.0)],
+        ],
         Gate::Cz | Gate::Swap => unreachable!(),
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -210,7 +283,9 @@ mod tests {
     #[test]
     fn q0_is_least_significant_bit() {
         let mut circuit = Circuit::new(2);
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
         let state = run_statevector(&circuit).unwrap();
         close(state[1], Complex64::new(1.0, 0.0));
         close(state[0], Complex64::new(0.0, 0.0));
@@ -219,15 +294,26 @@ mod tests {
     #[test]
     fn controlled_and_negative_controlled_x_work() {
         let mut circuit = Circuit::new(2);
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
         let mut controlled = GateOperation::new(Gate::X, vec![1]);
-        controlled.controls.push(Control { qubit: 0, value: true });
+        controlled.controls.push(Control {
+            qubit: 0,
+            value: true,
+        });
         circuit.operations.push(Operation::Gate(controlled));
-        close(run_statevector(&circuit).unwrap()[3], Complex64::new(1.0, 0.0));
+        close(
+            run_statevector(&circuit).unwrap()[3],
+            Complex64::new(1.0, 0.0),
+        );
 
         let mut negative = Circuit::new(2);
         let mut gate = GateOperation::new(Gate::X, vec![1]);
-        gate.controls.push(Control { qubit: 0, value: false });
+        gate.controls.push(Control {
+            qubit: 0,
+            value: false,
+        });
         negative.operations.push(Operation::Gate(gate));
         let state = run_statevector(&negative).unwrap();
         close(state[2], Complex64::new(1.0, 0.0));
@@ -237,9 +323,15 @@ mod tests {
     #[test]
     fn supported_single_qubit_gates_preserve_state_norm() {
         let gates = [
-            (Gate::I, vec![]), (Gate::X, vec![]), (Gate::Y, vec![]),
-            (Gate::Z, vec![]), (Gate::H, vec![]), (Gate::S, vec![]),
-            (Gate::Sdg, vec![]), (Gate::T, vec![]), (Gate::Tdg, vec![]),
+            (Gate::I, vec![]),
+            (Gate::X, vec![]),
+            (Gate::Y, vec![]),
+            (Gate::Z, vec![]),
+            (Gate::H, vec![]),
+            (Gate::S, vec![]),
+            (Gate::Sdg, vec![]),
+            (Gate::T, vec![]),
+            (Gate::Tdg, vec![]),
             (Gate::Rx, vec![Parameter::angle_radians(0.731)]),
             (Gate::Ry, vec![Parameter::angle_radians(-1.217)]),
             (Gate::Rz, vec![Parameter::angle_radians(2.413)]),
@@ -247,27 +339,39 @@ mod tests {
         for (gate, params) in gates {
             let mut circuit = Circuit::new(1);
             circuit.operations.push(Operation::Gate(GateOperation {
-                gate, targets: vec![0], params, controls: vec![], op_id: None,
+                gate,
+                targets: vec![0],
+                params,
+                controls: vec![],
+                op_id: None,
             }));
             let state = run_statevector(&circuit).unwrap();
             let norm: f64 = state.iter().map(|amplitude| amplitude.norm_sqr()).sum();
-            assert!((norm - 1.0).abs() < 1.0e-12, "{gate:?} changed norm to {norm}");
+            assert!(
+                (norm - 1.0).abs() < 1.0e-12,
+                "{gate:?} changed norm to {norm}"
+            );
         }
     }
 
     #[test]
     fn cz_and_swap_apply_expected_actions() {
         let mut cz = Circuit::new(2);
-        cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
-        cz.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
-        cz.operations.push(Operation::Gate(GateOperation::new(Gate::Cz, vec![0, 1])));
+        cz.operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
+        cz.operations
+            .push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        cz.operations
+            .push(Operation::Gate(GateOperation::new(Gate::Cz, vec![0, 1])));
         let state = run_statevector(&cz).unwrap();
         close(state[2], Complex64::new(1.0 / 2.0_f64.sqrt(), 0.0));
         close(state[3], Complex64::new(-1.0 / 2.0_f64.sqrt(), 0.0));
 
         let mut swap = Circuit::new(2);
-        swap.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-        swap.operations.push(Operation::Gate(GateOperation::new(Gate::Swap, vec![0, 1])));
+        swap.operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        swap.operations
+            .push(Operation::Gate(GateOperation::new(Gate::Swap, vec![0, 1])));
         close(run_statevector(&swap).unwrap()[2], Complex64::new(1.0, 0.0));
     }
 
@@ -275,11 +379,20 @@ mod tests {
     fn statevector_runner_rejects_measurement_and_required_features() {
         let mut circuit = Circuit::new(1);
         circuit.num_clbits = 1;
-        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
-        assert!(matches!(run_statevector(&circuit), Err(ExecutionError::UnsupportedOperation(0))));
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        assert!(matches!(
+            run_statevector(&circuit),
+            Err(ExecutionError::UnsupportedOperation(0))
+        ));
 
         let mut feature_circuit = Circuit::new(1);
-        feature_circuit.required_features.push("dynamic.measurement".into());
+        feature_circuit
+            .required_features
+            .push("dynamic.measurement".into());
         assert!(matches!(
             run_statevector(&feature_circuit),
             Err(ExecutionError::UnsupportedRequiredFeature(_))
@@ -290,14 +403,23 @@ mod tests {
     fn seeded_trajectory_collapses_and_replays() {
         let mut circuit = Circuit::new(1);
         circuit.num_clbits = 1;
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
-        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
         let first = run_trajectory(&circuit, 0x1234).unwrap();
         let second = run_trajectory(&circuit, 0x1234).unwrap();
         assert_eq!(first, second);
         assert_eq!(first.measurements.len(), 1);
         assert_eq!(first.classical_bits[0], first.measurements[0].value);
-        let occupied: Vec<_> = first.state.iter().enumerate()
+        let occupied: Vec<_> = first
+            .state
+            .iter()
+            .enumerate()
             .filter(|(_, amplitude)| amplitude.norm() > 1.0e-12)
             .map(|(index, _)| index)
             .collect();
@@ -311,23 +433,47 @@ mod tests {
         for seed in 0..SHOTS {
             let mut circuit = Circuit::new(1);
             circuit.num_clbits = 1;
-            circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
-            circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
-            if run_trajectory(&circuit, seed as u64).unwrap().classical_bits[0] {
+            circuit
+                .operations
+                .push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+            circuit.operations.push(Operation::Measure {
+                qubit: 0,
+                target: 0,
+                op_id: None,
+            });
+            if run_trajectory(&circuit, seed as u64)
+                .unwrap()
+                .classical_bits[0]
+            {
                 ones += 1;
             }
         }
-        assert!((1900..=2196).contains(&ones), "observed {ones} ones in {SHOTS} shots");
+        assert!(
+            (1900..=2196).contains(&ones),
+            "observed {ones} ones in {SHOTS} shots"
+        );
     }
 
     #[test]
     fn trajectory_repeated_measurement_overwrites_classical_target() {
         let mut circuit = Circuit::new(1);
         circuit.num_clbits = 1;
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
-        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
-        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
         let result = run_trajectory(&circuit, 7).unwrap();
         assert_eq!(result.measurements.len(), 2);
         assert_ne!(result.measurements[0].value, result.measurements[1].value);
@@ -337,11 +483,19 @@ mod tests {
     #[test]
     fn trajectory_reset_prepares_zero_without_classical_write() {
         let mut circuit = Circuit::new(2);
-        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        circuit
+            .operations
+            .push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
         let mut controlled_x = GateOperation::new(Gate::X, vec![1]);
-        controlled_x.controls.push(Control { qubit: 0, value: true });
+        controlled_x.controls.push(Control {
+            qubit: 0,
+            value: true,
+        });
         circuit.operations.push(Operation::Gate(controlled_x));
-        circuit.operations.push(Operation::Reset { qubit: 0, op_id: None });
+        circuit.operations.push(Operation::Reset {
+            qubit: 0,
+            op_id: None,
+        });
         let result = run_trajectory(&circuit, 99).unwrap();
         assert!(result.measurements.is_empty());
         assert!(result.classical_bits.is_empty());
@@ -350,14 +504,20 @@ mod tests {
                 assert!(amplitude.norm() < 1.0e-12);
             }
         }
-        let norm: f64 = result.state.iter().map(|amplitude| amplitude.norm_sqr()).sum();
+        let norm: f64 = result
+            .state
+            .iter()
+            .map(|amplitude| amplitude.norm_sqr())
+            .sum();
         assert!((norm - 1.0).abs() < 1.0e-12);
     }
 
     #[test]
     fn trajectory_rejects_unknown_required_features() {
         let mut circuit = Circuit::new(1);
-        circuit.required_features.push("dynamic.classical_if".into());
+        circuit
+            .required_features
+            .push("dynamic.classical_if".into());
         assert!(matches!(
             run_trajectory(&circuit, 1),
             Err(ExecutionError::UnsupportedRequiredFeature(_))
@@ -368,10 +528,16 @@ mod tests {
     fn trajectory_rejects_invalid_ir_before_execution() {
         let mut circuit = Circuit::new(1);
         circuit.num_clbits = 1;
-        circuit.operations.push(Operation::Measure { qubit: 2, target: 0, op_id: None });
+        circuit.operations.push(Operation::Measure {
+            qubit: 2,
+            target: 0,
+            op_id: None,
+        });
         assert!(matches!(
             run_trajectory(&circuit, 1),
-            Err(ExecutionError::InvalidCircuit(ValidationError::QubitOutOfRange { .. }))
+            Err(ExecutionError::InvalidCircuit(
+                ValidationError::QubitOutOfRange { .. }
+            ))
         ));
     }
 }
