@@ -197,3 +197,181 @@ fn matrix(g: Gate, theta: f64) -> [[Complex64; 2]; 2] {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quantulatex_qci::{Parameter, ValidationError};
+
+    fn close(left: Complex64, right: Complex64) {
+        assert!((left - right).norm() < 1.0e-12, "{left:?} != {right:?}");
+    }
+
+    #[test]
+    fn q0_is_least_significant_bit() {
+        let mut circuit = Circuit::new(2);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        let state = run_statevector(&circuit).unwrap();
+        close(state[1], Complex64::new(1.0, 0.0));
+        close(state[0], Complex64::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn controlled_and_negative_controlled_x_work() {
+        let mut circuit = Circuit::new(2);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        let mut controlled = GateOperation::new(Gate::X, vec![1]);
+        controlled.controls.push(Control { qubit: 0, value: true });
+        circuit.operations.push(Operation::Gate(controlled));
+        close(run_statevector(&circuit).unwrap()[3], Complex64::new(1.0, 0.0));
+
+        let mut negative = Circuit::new(2);
+        let mut gate = GateOperation::new(Gate::X, vec![1]);
+        gate.controls.push(Control { qubit: 0, value: false });
+        negative.operations.push(Operation::Gate(gate));
+        let state = run_statevector(&negative).unwrap();
+        close(state[2], Complex64::new(1.0, 0.0));
+        close(state[0], Complex64::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn supported_single_qubit_gates_preserve_state_norm() {
+        let gates = [
+            (Gate::I, vec![]), (Gate::X, vec![]), (Gate::Y, vec![]),
+            (Gate::Z, vec![]), (Gate::H, vec![]), (Gate::S, vec![]),
+            (Gate::Sdg, vec![]), (Gate::T, vec![]), (Gate::Tdg, vec![]),
+            (Gate::Rx, vec![Parameter::angle_radians(0.731)]),
+            (Gate::Ry, vec![Parameter::angle_radians(-1.217)]),
+            (Gate::Rz, vec![Parameter::angle_radians(2.413)]),
+        ];
+        for (gate, params) in gates {
+            let mut circuit = Circuit::new(1);
+            circuit.operations.push(Operation::Gate(GateOperation {
+                gate, targets: vec![0], params, controls: vec![], op_id: None,
+            }));
+            let state = run_statevector(&circuit).unwrap();
+            let norm: f64 = state.iter().map(|amplitude| amplitude.norm_sqr()).sum();
+            assert!((norm - 1.0).abs() < 1.0e-12, "{gate:?} changed norm to {norm}");
+        }
+    }
+
+    #[test]
+    fn cz_and_swap_apply_expected_actions() {
+        let mut cz = Circuit::new(2);
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![1])));
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        cz.operations.push(Operation::Gate(GateOperation::new(Gate::Cz, vec![0, 1])));
+        let state = run_statevector(&cz).unwrap();
+        close(state[2], Complex64::new(1.0 / 2.0_f64.sqrt(), 0.0));
+        close(state[3], Complex64::new(-1.0 / 2.0_f64.sqrt(), 0.0));
+
+        let mut swap = Circuit::new(2);
+        swap.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        swap.operations.push(Operation::Gate(GateOperation::new(Gate::Swap, vec![0, 1])));
+        close(run_statevector(&swap).unwrap()[2], Complex64::new(1.0, 0.0));
+    }
+
+    #[test]
+    fn statevector_runner_rejects_measurement_and_required_features() {
+        let mut circuit = Circuit::new(1);
+        circuit.num_clbits = 1;
+        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        assert!(matches!(run_statevector(&circuit), Err(ExecutionError::UnsupportedOperation(0))));
+
+        let mut feature_circuit = Circuit::new(1);
+        feature_circuit.required_features.push("dynamic.measurement".into());
+        assert!(matches!(
+            run_statevector(&feature_circuit),
+            Err(ExecutionError::UnsupportedRequiredFeature(_))
+        ));
+    }
+
+    #[test]
+    fn seeded_trajectory_collapses_and_replays() {
+        let mut circuit = Circuit::new(1);
+        circuit.num_clbits = 1;
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        let first = run_trajectory(&circuit, 0x1234).unwrap();
+        let second = run_trajectory(&circuit, 0x1234).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.measurements.len(), 1);
+        assert_eq!(first.classical_bits[0], first.measurements[0].value);
+        let occupied: Vec<_> = first.state.iter().enumerate()
+            .filter(|(_, amplitude)| amplitude.norm() > 1.0e-12)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(occupied, vec![usize::from(first.measurements[0].value)]);
+    }
+
+    #[test]
+    fn trajectory_hadamard_measurement_is_balanced() {
+        let mut ones = 0usize;
+        const SHOTS: usize = 4096;
+        for seed in 0..SHOTS {
+            let mut circuit = Circuit::new(1);
+            circuit.num_clbits = 1;
+            circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+            circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+            if run_trajectory(&circuit, seed as u64).unwrap().classical_bits[0] {
+                ones += 1;
+            }
+        }
+        assert!((1900..=2196).contains(&ones), "observed {ones} ones in {SHOTS} shots");
+    }
+
+    #[test]
+    fn trajectory_repeated_measurement_overwrites_classical_target() {
+        let mut circuit = Circuit::new(1);
+        circuit.num_clbits = 1;
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::X, vec![0])));
+        circuit.operations.push(Operation::Measure { qubit: 0, target: 0, op_id: None });
+        let result = run_trajectory(&circuit, 7).unwrap();
+        assert_eq!(result.measurements.len(), 2);
+        assert_ne!(result.measurements[0].value, result.measurements[1].value);
+        assert_eq!(result.classical_bits[0], result.measurements[1].value);
+    }
+
+    #[test]
+    fn trajectory_reset_prepares_zero_without_classical_write() {
+        let mut circuit = Circuit::new(2);
+        circuit.operations.push(Operation::Gate(GateOperation::new(Gate::H, vec![0])));
+        let mut controlled_x = GateOperation::new(Gate::X, vec![1]);
+        controlled_x.controls.push(Control { qubit: 0, value: true });
+        circuit.operations.push(Operation::Gate(controlled_x));
+        circuit.operations.push(Operation::Reset { qubit: 0, op_id: None });
+        let result = run_trajectory(&circuit, 99).unwrap();
+        assert!(result.measurements.is_empty());
+        assert!(result.classical_bits.is_empty());
+        for (index, amplitude) in result.state.iter().enumerate() {
+            if index & 1 != 0 {
+                assert!(amplitude.norm() < 1.0e-12);
+            }
+        }
+        let norm: f64 = result.state.iter().map(|amplitude| amplitude.norm_sqr()).sum();
+        assert!((norm - 1.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn trajectory_rejects_unknown_required_features() {
+        let mut circuit = Circuit::new(1);
+        circuit.required_features.push("dynamic.classical_if".into());
+        assert!(matches!(
+            run_trajectory(&circuit, 1),
+            Err(ExecutionError::UnsupportedRequiredFeature(_))
+        ));
+    }
+
+    #[test]
+    fn trajectory_rejects_invalid_ir_before_execution() {
+        let mut circuit = Circuit::new(1);
+        circuit.num_clbits = 1;
+        circuit.operations.push(Operation::Measure { qubit: 2, target: 0, op_id: None });
+        assert!(matches!(
+            run_trajectory(&circuit, 1),
+            Err(ExecutionError::InvalidCircuit(ValidationError::QubitOutOfRange { .. }))
+        ));
+    }
+}
