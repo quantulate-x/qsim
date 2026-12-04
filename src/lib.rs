@@ -47,7 +47,10 @@ pub enum SimulationError {
     #[error("execution mode {mode:?} is not supported by this backend")]
     UnsupportedExecutionMode { mode: ExecutionMode },
     #[error("operation {operation} is not supported in execution mode {mode:?}")]
-    UnsupportedOperationForMode { operation: usize, mode: ExecutionMode },
+    UnsupportedOperationForMode {
+        operation: usize,
+        mode: ExecutionMode,
+    },
     #[error("reference execution failed: {0}")]
     ReferenceExecution(#[from] ExecutionError),
 }
@@ -1090,9 +1093,18 @@ impl ExecutionBackend for StateVectorBackend {
         self.validate(circuit)?;
         match request.mode {
             ExecutionMode::StateVector => {
-                if let Some((operation, _)) = circuit.operations.iter().enumerate().find(
-                    |(_, operation)| matches!(operation, Operation::Measure { .. } | Operation::Reset { .. }),
-                ) {
+                if let Some((operation, _)) =
+                    circuit
+                        .operations
+                        .iter()
+                        .enumerate()
+                        .find(|(_, operation)| {
+                            matches!(
+                                operation,
+                                Operation::Measure { .. } | Operation::Reset { .. }
+                            )
+                        })
+                {
                     return Err(SimulationError::UnsupportedOperationForMode {
                         operation,
                         mode: request.mode,
@@ -2037,7 +2049,10 @@ mod tests {
             })
         ));
         assert!(statevector
-            .validate_request(&measured, ExecutionRequest::new(ExecutionMode::Trajectory, 17))
+            .validate_request(
+                &measured,
+                ExecutionRequest::new(ExecutionMode::Trajectory, 17)
+            )
             .is_ok());
         assert!(matches!(
             statevector.validate_request(
@@ -2062,7 +2077,10 @@ mod tests {
             })
         ));
         assert!(stabilizer
-            .validate_request(&measured, ExecutionRequest::new(ExecutionMode::Trajectory, 17))
+            .validate_request(
+                &measured,
+                ExecutionRequest::new(ExecutionMode::Trajectory, 17)
+            )
             .is_ok());
         assert!(stabilizer
             .validate_request(
@@ -2084,10 +2102,7 @@ mod tests {
         });
         assert!(matches!(
             statevector.validate_request(&reset, statevector_request),
-            Err(SimulationError::UnsupportedOperationForMode {
-                operation: 0,
-                ..
-            })
+            Err(SimulationError::UnsupportedOperationForMode { operation: 0, .. })
         ));
     }
 
