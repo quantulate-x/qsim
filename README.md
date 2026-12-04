@@ -16,30 +16,56 @@ These are correctness-oriented dense reference implementations with exponential 
 
 Concrete execution backends implement `ExecutionBackend`, which exposes
 borrowed backend capability discovery, reusable preflight validation, and
-execution while keeping backend-specific output and error types. Capability declarations for the built-in backends are
-cached, so discovery borrows their gate and feature lists without allocating
-or cloning them. The two implementations are `StabilizerBackend` and
+execution through a shared `ExecutionRequest` / `ExecutionOutput` contract.
+Capability declarations for the built-in backends are cached, so discovery
+borrows their gate and feature lists without allocating or cloning them. The two implementations are `StabilizerBackend` and
 `StateVectorBackend`:
 
 ```rust
 use quantulate_x_qci::Circuit;
-use quantulate_x_qsim::{ExecutionBackend, StabilizerBackend, StateVectorBackend};
+use quantulate_x_qsim::{
+    ExecutionBackend, ExecutionMode, ExecutionRequest, ShotOutput, StabilizerBackend,
+    StateVectorBackend,
+};
 
+let circuit = Circuit::new(2);
 let stabilizer = StabilizerBackend;
 let capabilities = stabilizer.capabilities();
-let result = stabilizer.execute(&Circuit::new(2), 42)?;
+let trajectory = stabilizer.execute(
+    &circuit,
+    ExecutionRequest::new(ExecutionMode::Trajectory, 42),
+)?;
+
+let counts = stabilizer.execute(
+    &circuit,
+    ExecutionRequest::new(
+        ExecutionMode::Shots {
+            shots: 1_000,
+            output: ShotOutput::AggregatedCounts,
+        },
+        42,
+    ),
+)?;
 
 let reference = StateVectorBackend;
-let state = reference.execute(&Circuit::new(2), 0)?;
+let state = reference.execute(
+    &circuit,
+    ExecutionRequest::new(ExecutionMode::StateVector, 0),
+)?;
 ```
 
-`StateVectorBackend` exposes the dense unitary reference runner and rejects
-measurement/reset during preflight. Its seed argument is ignored because the
-unitary reference execution is deterministic. The existing
-`StabilizerSimulator` API remains available for direct use, including its
-multi-shot and aggregated-count entry points. The trait is
-intentionally a minimal execution boundary; it does not prescribe a shared
-state representation, scheduler, device memory model, or result format.
+`ExecutionMode` distinguishes dense state-vector execution, one seeded
+trajectory, and multi-shot execution. Multi-shot requests choose either
+per-shot diagnostic results or aggregated classical-register counts through
+`ShotOutput`. Results retain their semantic shape in `ExecutionOutput`:
+state vectors, trajectories, stabilizer results, detailed shot results, and
+aggregated counts are distinct variants. `StateVectorBackend` supports the
+dense unitary runner and the seeded trajectory reference runner; it currently
+rejects multi-shot requests. `StabilizerBackend` supports single trajectories
+and both multi-shot output forms, but not dense state-vector execution. The
+seed is ignored only by the deterministic state-vector mode. The trait does
+not prescribe a shared state representation, scheduler, or device memory
+model.
 
 `backend.validate(&circuit)` runs reusable structural and capability preflight
 through the selected `ExecutionBackend`; the underlying
