@@ -382,8 +382,8 @@ impl MeasurementWorkspace {
     }
 }
 
-static STABILIZER_CAPABILITIES: LazyLock<BackendCapabilities> = LazyLock::new(|| {
-    BackendCapabilities {
+static STABILIZER_CAPABILITIES: LazyLock<BackendCapabilities> =
+    LazyLock::new(|| BackendCapabilities {
         supported_gates: vec![
             Gate::I,
             Gate::X,
@@ -403,8 +403,7 @@ static STABILIZER_CAPABILITIES: LazyLock<BackendCapabilities> = LazyLock::new(||
         supports_measurement: true,
         supports_reset: true,
         supported_features: vec!["dynamic.measurement".to_owned(), "dynamic.reset".to_owned()],
-    }
-});
+    });
 
 fn stabilizer_capabilities() -> &'static BackendCapabilities {
     &STABILIZER_CAPABILITIES
