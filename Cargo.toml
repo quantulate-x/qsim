@@ -2,7 +2,7 @@
 name = "quantulatex-qsim"
 version = "0.1.0"
 edition = "2021"
-description = "CPU quantum simulation backends for Quantulatex"
+description = "CPU quantum simulation backends for Quantulate-X"
 
 [dependencies]
 quantulatex-qci = { git = "https://github.com/quantulate-x/qci", rev = "1355d49391b1645e9fa21999cbbac7b3230c1096", default-features = false }
