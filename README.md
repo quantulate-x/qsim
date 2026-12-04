@@ -16,22 +16,28 @@ These are correctness-oriented dense reference implementations with exponential 
 
 Concrete execution backends implement `ExecutionBackend`, which exposes
 borrowed backend capability discovery, reusable preflight validation, and
-execution while keeping backend-specific output and error types. Capability
-declarations are cached for the built-in stabilizer backend, so discovery does
-not allocate or clone the gate and feature lists. The initial implementation
-is `StabilizerBackend`:
+execution while keeping backend-specific output and error types. Capability declarations for the built-in backends are
+cached, so discovery borrows their gate and feature lists without allocating
+or cloning them. The two implementations are `StabilizerBackend` and
+`StateVectorBackend`:
 
 ```rust
 use quantulate_x_qci::Circuit;
-use quantulate_x_qsim::{ExecutionBackend, StabilizerBackend};
+use quantulate_x_qsim::{ExecutionBackend, StabilizerBackend, StateVectorBackend};
 
-let backend = StabilizerBackend;
-let capabilities = backend.capabilities();
-let result = backend.execute(&Circuit::new(2), 42)?;
+let stabilizer = StabilizerBackend;
+let capabilities = stabilizer.capabilities();
+let result = stabilizer.execute(&Circuit::new(2), 42)?;
+
+let reference = StateVectorBackend;
+let state = reference.execute(&Circuit::new(2), 0)?;
 ```
 
-The existing `StabilizerSimulator` API remains available for direct use,
-including its multi-shot and aggregated-count entry points. The trait is
+`StateVectorBackend` exposes the dense unitary reference runner and rejects
+measurement/reset during preflight. Its seed argument is ignored because the
+unitary reference execution is deterministic. The existing
+`StabilizerSimulator` API remains available for direct use, including its
+multi-shot and aggregated-count entry points. The trait is
 intentionally a minimal execution boundary; it does not prescribe a shared
 state representation, scheduler, device memory model, or result format.
 
