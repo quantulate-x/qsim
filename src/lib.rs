@@ -45,10 +45,83 @@ pub struct BackendCapabilities {
     pub supported_gates: Vec<Gate>,
     pub max_gate_arity: usize,
     pub supports_controls: bool,
+    pub max_control_count: usize,
+    pub supported_controlled_gates: Vec<Gate>,
     pub supports_negative_controls: bool,
     pub supports_measurement: bool,
     pub supports_reset: bool,
     pub supported_features: Vec<String>,
+}
+
+impl BackendCapabilities {
+    /// Validates QCI structure and checks whether this backend can execute it.
+    ///
+    /// Backend-specific semantic restrictions should be represented in this
+    /// capability declaration rather than duplicated in each execution path.
+    pub fn validate_circuit(&self, circuit: &Circuit) -> Result<(), SimulationError> {
+        circuit.validate()?;
+
+        for feature in &circuit.required_features {
+            if !self.supported_features.iter().any(|supported| supported == feature) {
+                return Err(SimulationError::UnsupportedRequiredFeature(feature.clone()));
+            }
+        }
+
+        for (operation_index, operation) in circuit.operations.iter().enumerate() {
+            match operation {
+                Operation::Gate(gate) => {
+                    if !self.supported_gates.contains(&gate.gate) {
+                        return Err(SimulationError::BackendUnsupportedGate {
+                            operation: operation_index,
+                            gate: gate.gate,
+                        });
+                    }
+
+                    let arity = gate.gate.arity();
+                    if arity > self.max_gate_arity {
+                        return Err(SimulationError::BackendGateArityExceeded {
+                            operation: operation_index,
+                            maximum: self.max_gate_arity,
+                            actual: arity,
+                        });
+                    }
+
+                    if !gate.controls.is_empty() && !self.supports_controls {
+                        return Err(SimulationError::BackendControlsUnsupported(operation_index));
+                    }
+                    if gate.controls.len() > self.max_control_count {
+                        return Err(SimulationError::UnsupportedControlCount {
+                            operation: operation_index,
+                        });
+                    }
+                    if !gate.controls.is_empty()
+                        && !self.supported_controlled_gates.contains(&gate.gate)
+                    {
+                        return Err(SimulationError::UnsupportedControlledGate {
+                            operation: operation_index,
+                            gate: gate.gate,
+                        });
+                    }
+                    if gate.controls.iter().any(|control| !control.value)
+                        && !self.supports_negative_controls
+                    {
+                        return Err(SimulationError::BackendNegativeControlsUnsupported(
+                            operation_index,
+                        ));
+                    }
+                }
+                Operation::Measure { .. } if !self.supports_measurement => {
+                    return Err(SimulationError::BackendMeasurementUnsupported(operation_index));
+                }
+                Operation::Reset { .. } if !self.supports_reset => {
+                    return Err(SimulationError::BackendResetUnsupported(operation_index));
+                }
+                _ => {}
+            }
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,6 +431,8 @@ impl StabilizerSimulator {
             ],
             max_gate_arity: 2,
             supports_controls: true,
+            max_control_count: 1,
+            supported_controlled_gates: vec![Gate::I, Gate::X, Gate::Y, Gate::Z],
             supports_negative_controls: true,
             supports_measurement: true,
             supports_reset: true,
@@ -446,70 +521,7 @@ impl StabilizerSimulator {
     }
 
     fn validate_circuit(circuit: &Circuit) -> Result<(), SimulationError> {
-        circuit.validate()?;
-        let capabilities = Self::capabilities();
-        for feature in &circuit.required_features {
-            if !capabilities
-                .supported_features
-                .iter()
-                .any(|supported| supported == feature)
-            {
-                return Err(SimulationError::UnsupportedRequiredFeature(feature.clone()));
-            }
-        }
-        for (operation_index, operation) in circuit.operations.iter().enumerate() {
-            match operation {
-                Operation::Gate(gate) => {
-                    if !capabilities.supported_gates.contains(&gate.gate) {
-                        return Err(SimulationError::BackendUnsupportedGate {
-                            operation: operation_index,
-                            gate: gate.gate,
-                        });
-                    }
-                    let arity = gate.gate.arity();
-                    if arity > capabilities.max_gate_arity {
-                        return Err(SimulationError::BackendGateArityExceeded {
-                            operation: operation_index,
-                            maximum: capabilities.max_gate_arity,
-                            actual: arity,
-                        });
-                    }
-                    if !gate.controls.is_empty() && !capabilities.supports_controls {
-                        return Err(SimulationError::BackendControlsUnsupported(operation_index));
-                    }
-                    if gate.controls.iter().any(|control| !control.value)
-                        && !capabilities.supports_negative_controls
-                    {
-                        return Err(SimulationError::BackendNegativeControlsUnsupported(
-                            operation_index,
-                        ));
-                    }
-                    if gate.controls.len() > 1 {
-                        return Err(SimulationError::UnsupportedControlCount {
-                            operation: operation_index,
-                        });
-                    }
-                    if !gate.controls.is_empty()
-                        && !matches!(gate.gate, Gate::I | Gate::X | Gate::Y | Gate::Z)
-                    {
-                        return Err(SimulationError::UnsupportedControlledGate {
-                            operation: operation_index,
-                            gate: gate.gate,
-                        });
-                    }
-                }
-                Operation::Measure { .. } if !capabilities.supports_measurement => {
-                    return Err(SimulationError::BackendMeasurementUnsupported(
-                        operation_index,
-                    ));
-                }
-                Operation::Reset { .. } if !capabilities.supports_reset => {
-                    return Err(SimulationError::BackendResetUnsupported(operation_index));
-                }
-                _ => {}
-            }
-        }
-        Ok(())
+        Self::capabilities().validate_circuit(circuit)
     }
 
     /// Executes one shot while retaining only the final classical register.
