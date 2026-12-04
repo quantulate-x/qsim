@@ -62,7 +62,11 @@ impl BackendCapabilities {
         circuit.validate()?;
 
         for feature in &circuit.required_features {
-            if !self.supported_features.iter().any(|supported| supported == feature) {
+            if !self
+                .supported_features
+                .iter()
+                .any(|supported| supported == feature)
+            {
                 return Err(SimulationError::UnsupportedRequiredFeature(feature.clone()));
             }
         }
@@ -111,7 +115,9 @@ impl BackendCapabilities {
                     }
                 }
                 Operation::Measure { .. } if !self.supports_measurement => {
-                    return Err(SimulationError::BackendMeasurementUnsupported(operation_index));
+                    return Err(SimulationError::BackendMeasurementUnsupported(
+                        operation_index,
+                    ));
                 }
                 Operation::Reset { .. } if !self.supports_reset => {
                     return Err(SimulationError::BackendResetUnsupported(operation_index));
