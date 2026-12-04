@@ -883,8 +883,7 @@ pub trait ExecutionBackend {
 
     fn capabilities(&self) -> BackendCapabilities;
 
-    fn execute(&self, circuit: &Circuit, seed: u64)
-        -> Result<Self::Output, Self::Error>;
+    fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error>;
 }
 
 /// The packed-tableau CPU stabilizer backend.
@@ -899,9 +898,7 @@ impl ExecutionBackend for StabilizerBackend {
         StabilizerSimulator::capabilities()
     }
 
-    fn execute(&self, circuit: &Circuit, seed: u64)
-        -> Result<Self::Output, Self::Error>
-    {
+    fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error> {
         StabilizerSimulator::run(circuit, seed)
     }
 }
@@ -1611,14 +1608,10 @@ mod tests {
         let backend = StabilizerBackend;
         let circuit = Circuit::new(1);
 
-        assert_eq!(
-            backend.capabilities(),
-            StabilizerSimulator::capabilities()
-        );
+        assert_eq!(backend.capabilities(), StabilizerSimulator::capabilities());
         assert_eq!(
             backend.execute(&circuit, 42).unwrap(),
             StabilizerSimulator::run(&circuit, 42).unwrap()
         );
     }
-
 }
