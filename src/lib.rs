@@ -409,6 +409,53 @@ fn stabilizer_capabilities() -> &'static BackendCapabilities {
     &STABILIZER_CAPABILITIES
 }
 
+static STATEVECTOR_CAPABILITIES: LazyLock<BackendCapabilities> =
+    LazyLock::new(|| BackendCapabilities {
+        supported_gates: vec![
+            Gate::I,
+            Gate::X,
+            Gate::Y,
+            Gate::Z,
+            Gate::H,
+            Gate::S,
+            Gate::Sdg,
+            Gate::T,
+            Gate::Tdg,
+            Gate::Rx,
+            Gate::Ry,
+            Gate::Rz,
+            Gate::Cz,
+            Gate::Swap,
+        ],
+        max_gate_arity: 2,
+        supports_controls: true,
+        max_control_count: usize::MAX,
+        supported_controlled_gates: vec![
+            Gate::I,
+            Gate::X,
+            Gate::Y,
+            Gate::Z,
+            Gate::H,
+            Gate::S,
+            Gate::Sdg,
+            Gate::T,
+            Gate::Tdg,
+            Gate::Rx,
+            Gate::Ry,
+            Gate::Rz,
+            Gate::Cz,
+            Gate::Swap,
+        ],
+        supports_negative_controls: true,
+        supports_measurement: false,
+        supports_reset: false,
+        supported_features: Vec::new(),
+    });
+
+fn statevector_capabilities() -> &'static BackendCapabilities {
+    &STATEVECTOR_CAPABILITIES
+}
+
 /// CPU stabilizer-state simulator using n signed Pauli generators.
 ///
 /// Storage is O(n²) bits for the generator tableau; it does not allocate a
@@ -915,6 +962,10 @@ pub trait ExecutionBackend {
     fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error>;
 }
 
+/// The dense CPU state-vector reference backend.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StateVectorBackend;
+
 /// The packed-tableau CPU stabilizer backend.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StabilizerBackend;
@@ -929,6 +980,20 @@ impl ExecutionBackend for StabilizerBackend {
 
     fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error> {
         StabilizerSimulator::run(circuit, seed)
+    }
+}
+
+impl ExecutionBackend for StateVectorBackend {
+    type Output = Vec<num_complex::Complex64>;
+    type Error = ExecutionError;
+
+    fn capabilities(&self) -> &BackendCapabilities {
+        statevector_capabilities()
+    }
+
+    /// State-vector execution is deterministic; the seed is intentionally unused.
+    fn execute(&self, circuit: &Circuit, _seed: u64) -> Result<Self::Output, Self::Error> {
+        run_statevector(circuit)
     }
 }
 
@@ -1695,6 +1760,31 @@ mod tests {
         });
         assert!(matches!(
             capabilities.validate_circuit(&measurement),
+            Err(SimulationError::BackendMeasurementUnsupported(0))
+        ));
+    }
+
+    #[test]
+    fn statevector_backend_implements_execution_boundary() {
+        let backend = StateVectorBackend;
+        let circuit = Circuit::new(1);
+
+        assert_eq!(backend.capabilities(), statevector_capabilities());
+        backend.validate(&circuit).unwrap();
+        assert_eq!(
+            backend.execute(&circuit, 0).unwrap(),
+            run_statevector(&circuit).unwrap()
+        );
+
+        let mut measured = circuit;
+        measured.num_clbits = 1;
+        measured.operations.push(Operation::Measure {
+            qubit: 0,
+            target: 0,
+            op_id: None,
+        });
+        assert!(matches!(
+            backend.validate(&measured),
             Err(SimulationError::BackendMeasurementUnsupported(0))
         ));
     }
