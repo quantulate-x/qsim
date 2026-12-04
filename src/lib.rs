@@ -1032,20 +1032,19 @@ impl ExecutionBackend for StabilizerBackend {
         request: ExecutionRequest,
     ) -> Result<ExecutionOutput, SimulationError> {
         match request.mode {
-            ExecutionMode::StateVector => Err(SimulationError::UnsupportedExecutionMode {
-                mode: request.mode,
-            }),
-            ExecutionMode::Trajectory => Ok(ExecutionOutput::Stabilizer(
-                StabilizerSimulator::run(circuit, request.seed)?,
-            )),
+            ExecutionMode::StateVector => {
+                Err(SimulationError::UnsupportedExecutionMode { mode: request.mode })
+            }
+            ExecutionMode::Trajectory => Ok(ExecutionOutput::Stabilizer(StabilizerSimulator::run(
+                circuit,
+                request.seed,
+            )?)),
             ExecutionMode::Shots {
                 shots,
                 output: ShotOutput::Detailed,
-            } => Ok(ExecutionOutput::ShotResults(StabilizerSimulator::run_shots(
-                circuit,
-                shots,
-                request.seed,
-            )?)),
+            } => Ok(ExecutionOutput::ShotResults(
+                StabilizerSimulator::run_shots(circuit, shots, request.seed)?,
+            )),
             ExecutionMode::Shots {
                 shots,
                 output: ShotOutput::AggregatedCounts,
@@ -1078,9 +1077,9 @@ impl ExecutionBackend for StateVectorBackend {
                 circuit,
                 request.seed,
             )?)),
-            ExecutionMode::Shots { .. } => Err(SimulationError::UnsupportedExecutionMode {
-                mode: request.mode,
-            }),
+            ExecutionMode::Shots { .. } => {
+                Err(SimulationError::UnsupportedExecutionMode { mode: request.mode })
+            }
         }
     }
 }
