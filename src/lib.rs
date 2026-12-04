@@ -44,6 +44,10 @@ pub enum SimulationError {
     BackendMeasurementUnsupported(usize),
     #[error("operation {0}: backend does not support reset")]
     BackendResetUnsupported(usize),
+    #[error("execution mode {mode:?} is not supported by this backend")]
+    UnsupportedExecutionMode { mode: ExecutionMode },
+    #[error("reference execution failed: {0}")]
+    ReferenceExecution(#[from] ExecutionError),
 }
 
 /// Declares the execution features supported by a QSim backend.
@@ -943,14 +947,54 @@ impl StabilizerSimulator {
     }
 }
 
+/// Selects the semantic execution operation requested from a backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutionMode {
+    /// Return the final dense state vector for a unitary circuit.
+    StateVector,
+    /// Execute one seeded trajectory, including measurement and reset.
+    Trajectory,
+    /// Execute independent shots and retain detailed results or aggregate counts.
+    Shots { shots: usize, output: ShotOutput },
+}
+
+/// Controls the representation returned by a multi-shot request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShotOutput {
+    Detailed,
+    AggregatedCounts,
+}
+
+/// A backend-independent request. The seed is used by stochastic modes;
+/// deterministic modes ignore it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExecutionRequest {
+    pub mode: ExecutionMode,
+    pub seed: u64,
+}
+
+impl ExecutionRequest {
+    pub const fn new(mode: ExecutionMode, seed: u64) -> Self {
+        Self { mode, seed }
+    }
+}
+
+/// Results retain their semantic shape instead of erasing state vectors,
+/// trajectories, detailed shots, and aggregated counts into one structure.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExecutionOutput {
+    StateVector(Vec<num_complex::Complex64>),
+    Trajectory(TrajectoryResult),
+    Stabilizer(SimulationResult),
+    ShotResults(Vec<SimulationResult>),
+    ShotCounts(ShotCounts),
+}
+
 /// Common entry point for concrete QSim execution backends.
 ///
-/// Backend-specific output and error types remain associated with each
-/// implementation instead of forcing unlike simulation modes into one result.
+/// The request and output enums define the shared execution contract, while
+/// backend-specific execution errors are normalized at this boundary.
 pub trait ExecutionBackend {
-    type Output;
-    type Error;
-
     /// Returns a borrowed capability declaration without requiring a clone.
     fn capabilities(&self) -> &BackendCapabilities;
 
@@ -959,7 +1003,11 @@ pub trait ExecutionBackend {
         self.capabilities().validate_circuit(circuit)
     }
 
-    fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error>;
+    fn execute(
+        &self,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<ExecutionOutput, SimulationError>;
 }
 
 /// The dense CPU state-vector reference backend.
@@ -978,8 +1026,34 @@ impl ExecutionBackend for StabilizerBackend {
         stabilizer_capabilities()
     }
 
-    fn execute(&self, circuit: &Circuit, seed: u64) -> Result<Self::Output, Self::Error> {
-        StabilizerSimulator::run(circuit, seed)
+    fn execute(
+        &self,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<ExecutionOutput, SimulationError> {
+        self.validate(circuit)?;
+        match request.mode {
+            ExecutionMode::StateVector => Err(SimulationError::UnsupportedExecutionMode {
+                mode: request.mode,
+            }),
+            ExecutionMode::Trajectory => Ok(ExecutionOutput::Stabilizer(
+                StabilizerSimulator::run(circuit, request.seed)?,
+            )),
+            ExecutionMode::Shots {
+                shots,
+                output: ShotOutput::Detailed,
+            } => Ok(ExecutionOutput::ShotResults(StabilizerSimulator::run_shots(
+                circuit,
+                shots,
+                request.seed,
+            )?)),
+            ExecutionMode::Shots {
+                shots,
+                output: ShotOutput::AggregatedCounts,
+            } => Ok(ExecutionOutput::ShotCounts(
+                StabilizerSimulator::run_shots_counts(circuit, shots, request.seed)?,
+            )),
+        }
     }
 }
 
@@ -991,9 +1065,24 @@ impl ExecutionBackend for StateVectorBackend {
         statevector_capabilities()
     }
 
-    /// State-vector execution is deterministic; the seed is intentionally unused.
-    fn execute(&self, circuit: &Circuit, _seed: u64) -> Result<Self::Output, Self::Error> {
-        run_statevector(circuit)
+    fn execute(
+        &self,
+        circuit: &Circuit,
+        request: ExecutionRequest,
+    ) -> Result<ExecutionOutput, SimulationError> {
+        self.validate(circuit)?;
+        match request.mode {
+            ExecutionMode::StateVector => {
+                Ok(ExecutionOutput::StateVector(run_statevector(circuit)?))
+            }
+            ExecutionMode::Trajectory => Ok(ExecutionOutput::Trajectory(run_trajectory(
+                circuit,
+                request.seed,
+            )?)),
+            ExecutionMode::Shots { .. } => Err(SimulationError::UnsupportedExecutionMode {
+                mode: request.mode,
+            }),
+        }
     }
 }
 
